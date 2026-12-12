@@ -30,6 +30,11 @@ public:
         unless an onset is detected there. */
     static std::vector<SamplePosition> findOnsets (const AudioAsset& asset, SourceRange range, const SmartCutSettings& settings);
 
+    /** Spectral-flux novelty of the range, normalised to 0..1; value k belongs to the frame
+        centred at range.start + k * noveltyHop. Used by onset detection and the analysis. */
+    static constexpr int noveltyHop = 256;
+    static std::vector<float> novelty (const AudioAsset& asset, SourceRange range);
+
     /** Equal slices: n - 1 inner cut points, exact to the sample. */
     static std::vector<SamplePosition> equalCuts (SourceRange range, int slices);
 

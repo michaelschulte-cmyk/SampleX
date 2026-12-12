@@ -26,7 +26,14 @@ Status: Gerüst (angelegt Phase 1, ausgearbeitet in Phase 1).
 - clap-validator Warnung `state-invalid-random`: JUCE `setStateInformation` kann kein Fehlschlagen melden; SampleX verwirft ungültige Daten, ohne abzustürzen.
 - Test-Installer für macOS ist nicht signiert/notarisiert (Michael: „erst mal unsigniert, später wenn das Plugin fertig ist“). macOS blockiert ihn beim ersten Öffnen, siehe packaging/macos/INSTALL_DE.md.
 - Kein Windows-Installer (Windows-Builds gibt es als CI-Artefakt, ohne Installer).
-- Panels „Heritage“ und „Flip“ aus dem Referenzbild fehlen bewusst, bis die Funktionen existieren. BPM/Key im Display fehlen, bis es eine Erkennung gibt.
+- Layout nach Michaels zweitem Referenzbild (2026-12-12). Nicht übernommen, weil es die Funktion (noch) nicht gibt: Preset-Browser/Save, Tabs SAMPLE/PADS/MOD/SETTINGS, Note Repeat, 16 Levels, Pad Copy, Mute/Solo, Stem-Zerlegung, Formant, „AI Morph“, Bänke E–H, MIDI-Learn für Parameter. „AI“-Beschriftungen bewusst ersetzt (alles regelbasiert).
+- Flip/Analyse: regelbasierte Heuristiken, nur an synthetischen Signalen gemessen (docs/FLIP_ENGINE.md). Echte Aufnahmen (Hall, Mischungen, Swing, Live-Drums) können falsch klassifiziert werden; Tempo kann halb/doppelt erkannt werden (Knöpfe ×2 und /2). BPM/Tonart im Display stammen aus dieser Analyse.
+- Flip-Analyse im Hintergrund lässt sich nicht abbrechen (das Ergebnis wird verworfen, wenn die Quelle wechselt).
+- Full Level wird nicht im Projekt gespeichert (Performance-Schalter).
+- Master-FX (Tape, Crush, Filter, Space) sind einfache Summen-Effekte; kein Oversampling bei Tape/Crush (Aliasing möglich, bei Crush gewollt). Space nutzt juce::Reverb.
+- Heritage: Elastic- und Sync-Cues spielen den Print ohne Treppen-DAC und ohne Ausgangsfilter (nur Tape-Cues haben die volle Playback-Stage).
+- Heritage-Modelle sind „inspiriert von“, aus öffentlichen Quellen rekonstruiert (docs/HERITAGE_RESEARCH.md); keine Messung an echter Hardware.
+- Drag aus einer DAW-Spur: SampleX nimmt Dateien und Pfade/URLs an; ob ein Host beim Ziehen einer Spur/Region eine Datei liefert, hängt vom Host ab und ist nur auf Michaels Rechner prüfbar.
 - Edition und Fenstergröße sind App-weite Einstellungen (alle SampleX-Fenster gleich), gespeichert unter ~/Library/Application Support/MZO Beatz/SampleX bzw. dem OS-Äquivalent.
 - GUI-Bildrate und GUI-Last in echten DAWs noch nicht gemessen.
 - Elastic: höchstens 16 gleichzeitig elastische Stimmen, weitere spielen im Tape-Modus. Eingaberate auf 16 Quellframes pro Ausgabesample begrenzt.

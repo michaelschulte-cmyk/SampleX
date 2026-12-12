@@ -96,6 +96,8 @@ void WaveformView::resized()
     auto z = laneArea.withTrimmedRight (4).removeFromRight (4 * 38 + 3 * 3).withSizeKeepingCentre (4 * 38 + 3 * 3, 24).withY (laneArea.getY() + 2);
     for (auto* btn : { &zoomFitButton, &zoomSelButton, &zoomOutButton, &zoomInButton })
     {
+        if (btn->getParentComponent() != this)
+            continue; // moved into the editor's toolbar
         btn->setBounds (z.removeFromLeft (38));
         z.removeFromLeft (3);
     }
@@ -241,13 +243,14 @@ void WaveformView::paint (juce::Graphics& g)
                     continue;
 
                 const auto colour = juce::Colour (c->colourArgb);
-                g.setColour (colour.withAlpha (c->id == selectedId ? 0.26f : 0.13f));
+                g.setGradientFill (juce::ColourGradient (colour.withAlpha (c->id == selectedId ? 0.42f : 0.30f), 0.0f, static_cast<float> (mainArea.getY()),
+                                                         colour.withAlpha (c->id == selectedId ? 0.22f : 0.12f), 0.0f, static_cast<float> (mainArea.getBottom()), false));
                 g.fillRect (x0, static_cast<float> (mainArea.getY()), x1 - x0, static_cast<float> (mainArea.getHeight()));
 
                 const int c0 = juce::jlimit (0, mainArea.getWidth(), static_cast<int> (x0) - mainArea.getX());
                 const int c1 = juce::jlimit (0, mainArea.getWidth(), static_cast<int> (std::ceil (x1)) - mainArea.getX());
                 for (int x = c0; x < c1; ++x)
-                    columnColour[static_cast<size_t> (x)] = colour.brighter (0.15f);
+                    columnColour[static_cast<size_t> (x)] = colour.brighter (0.25f);
             }
         }
 
@@ -356,7 +359,7 @@ void WaveformView::drawCues (juce::Graphics& g)
     });
 
     const auto lanes = assignLanes (visible);
-    g.setFont (theme::label (12.0f));
+    g.setFont (theme::label (11.0f));
 
     for (size_t i = 0; i < visible.size(); ++i)
     {
@@ -390,11 +393,57 @@ void WaveformView::drawCues (juce::Graphics& g)
         g.setColour (theme::displayLcd);
         g.drawText (label, bar.reduced (4.0f, 0.0f), juce::Justification::centredLeft, true);
 
-        // Start/end markers through the waveform.
-        g.setColour (colour.withAlpha (0.55f));
-        g.drawVerticalLine (juce::roundToInt (positionToX (static_cast<double> (c.range.start))), static_cast<float> (mainArea.getY()), static_cast<float> (mainArea.getBottom()));
+        // Start marker through the waveform, with the cue's number at the top and a small
+        // start triangle at the bottom (as in the design reference).
+        const auto startX = positionToX (static_cast<double> (c.range.start));
+        const auto top = static_cast<float> (mainArea.getY()), bottom = static_cast<float> (mainArea.getBottom());
+        if (startX >= static_cast<float> (mainArea.getX()) && startX <= static_cast<float> (mainArea.getRight()))
+        {
+            g.setColour (colour.withAlpha (0.95f));
+            g.fillRect (startX, top, 1.6f, bottom - top);
+            juce::Path tri;
+            tri.addTriangle (startX + 2.0f, bottom - 11.0f, startX + 2.0f, bottom - 3.0f, startX + 8.0f, bottom - 7.0f);
+            g.fillPath (tri);
+        }
+        if (x1 - x0 > 20.0f)
+        {
+            g.setColour (colour.brighter (0.35f));
+            g.setFont (theme::value (12.5f));
+            g.drawText (juce::String (static_cast<int> (i) + 1).paddedLeft ('0', 2),
+                        juce::Rectangle<float> (x0 + (selected ? 20.0f : 5.0f), top + 3.0f, juce::jmin (40.0f, x1 - x0 - 6.0f), 15.0f), juce::Justification::centredLeft, false);
+            g.setFont (theme::label (11.0f));
+        }
 
         cueBars.push_back ({ c.id, bar });
+    }
+
+    // S / E flags on the selected cue's edges (drag them to resize).
+    if (const auto* sel = processor.getCues().find (processor.getSelectedCue()); sel != nullptr && sel->source == processor.getActiveSourceId())
+    {
+        const auto top = static_cast<float> (mainArea.getY());
+        const auto colour = juce::Colour (sel->colourArgb);
+        int index = 0;
+        for (const auto& [x, text] : { std::pair<float, const char*> { positionToX (static_cast<double> (sel->range.start)), "S" },
+                                       std::pair<float, const char*> { positionToX (static_cast<double> (sel->range.end)), "E" } })
+        {
+            if (x < static_cast<float> (mainArea.getX()) - 1.0f || x > static_cast<float> (mainArea.getRight()) + 1.0f)
+            {
+                ++index;
+                continue;
+            }
+            g.setColour (theme::padIvory);
+            g.fillRect (x - 0.75f, top, 1.5f, static_cast<float> (mainArea.getHeight()));
+            const bool isEnd = index == 1;
+            juce::Path flag;
+            const float fx = isEnd ? x - 16.0f : x;
+            flag.addRoundedRectangle (fx, top, 16.0f, 18.0f, 2.5f);
+            flag.addTriangle (fx, top + 17.0f, fx + 16.0f, top + 17.0f, isEnd ? x : x, top + 24.0f);
+            g.fillPath (flag);
+            g.setColour (colour.darker (0.6f));
+            g.setFont (theme::label (13.0f));
+            g.drawText (text, juce::Rectangle<float> (fx, top + 1.0f, 16.0f, 16.0f), juce::Justification::centred);
+            ++index;
+        }
     }
 }
 

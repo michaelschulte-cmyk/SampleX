@@ -1129,3 +1129,180 @@ TEST_CASE ("global pitch parameters are saved, zoom and drops work", "[plugin][g
     view.zoomBy (0.25);
     CHECK (view.getViewRange().length() == testFrames);
 }
+
+//==============================================================================
+namespace
+{
+    /** Two bars of a synthetic drum loop (sine kick with pitch drop, noise snare, high-passed
+        noise hat) at 96 BPM, 44.1 kHz stereo. A test signal, not a recording. */
+    juce::File writeDrumLoop (const juce::String& name)
+    {
+        constexpr double rate = 44100.0, pi = 3.14159265358979323846;
+        const double beat = 60.0 / 96.0 * rate;
+        const int len = static_cast<int> (beat * 8.0);
+        juce::AudioBuffer<float> buf (2, len);
+        buf.clear();
+        std::uint32_t seed = 7;
+        auto noise = [&seed] { seed = seed * 1664525u + 1013904223u; return static_cast<float> (seed >> 8) / 8388608.0f - 1.0f; };
+
+        auto add = [&] (int at, int length, auto&& sample)
+        {
+            for (int i = 0; i < length && at + i < len; ++i)
+            {
+                const float v = sample (static_cast<double> (i) / rate, i);
+                buf.addSample (0, at + i, v);
+                buf.addSample (1, at + i, v);
+            }
+        };
+        auto kick = [&] (int at, float g)
+        {
+            double phase = 0.0;
+            add (at, static_cast<int> (rate * 0.35), [&] (double t, int)
+            {
+                phase += 2.0 * pi * (50.0 + 90.0 * std::exp (-t / 0.03)) / rate;
+                return g * static_cast<float> (std::min (1.0, (0.35 - t) / 0.05) * std::exp (-t / 0.12) * std::sin (phase));
+            });
+        };
+        auto snare = [&] (int at)
+        {
+            float lp = 0.0f;
+            add (at, static_cast<int> (rate * 0.25), [&] (double t, int)
+            {
+                const float w = noise();
+                lp += 0.35f * (w - lp);
+                const auto body = static_cast<float> (0.25 * std::sin (2.0 * pi * 190.0 * t) * std::exp (-t / 0.04));
+                return 0.7f * static_cast<float> (std::min (1.0, (0.25 - t) / 0.05)) * (static_cast<float> (std::exp (-t / 0.07)) * (0.15f * w + 1.6f * lp) + body);
+            });
+        };
+        auto hat = [&] (int at)
+        {
+            float p1 = 0.0f, p2 = 0.0f;
+            add (at, static_cast<int> (rate * 0.08), [&] (double t, int)
+            {
+                const float w = noise(), hp = w - 2.0f * p1 + p2;
+                p2 = p1;
+                p1 = w;
+                return 0.2f * hp * static_cast<float> (std::exp (-t / 0.015));
+            });
+        };
+
+        for (int b = 0; b < 8; ++b)
+        {
+            const int at = static_cast<int> (std::lround (beat * b)), off = static_cast<int> (beat * 0.5);
+            if (b % 2 == 0) kick (at, 0.9f); else snare (at);
+            if (b % 4 == 2) kick (at + off, 0.7f); else hat (at + off);
+        }
+
+        auto file = tempDir().getChildFile (name);
+        file.deleteFile();
+        auto stream = std::make_unique<juce::FileOutputStream> (file);
+        REQUIRE (stream->openedOk());
+        std::unique_ptr<juce::OutputStream> out (std::move (stream));
+        juce::WavAudioFormat wav;
+        auto writer = wav.createWriterFor (out, juce::AudioFormatWriterOptions{}.withSampleRate (rate).withNumChannels (2).withBitsPerSample (24));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, len));
+        return file;
+    }
+}
+
+TEST_CASE ("Flip turns a drum loop into a kit on the pads in one undo step", "[plugin][flip][gui]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    SampleXProcessor p;
+    p.loadFile (writeDrumLoop ("flip_loop.wav"));
+    REQUIRE (waitForAsset (p) != nullptr);
+
+    // A cue already on pad 1 of bank A is replaced; a locked one only loses its note.
+    const auto old = p.addCue ({ 0, 1000 });
+    REQUIRE (old);
+    const auto locked = p.addCue ({ 2000, 3000 });
+    REQUIRE (locked);
+    REQUIRE (p.getCues().find (*old)->playback.midiNote == 36);
+    p.toggleCueLock (*locked);
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    auto* ed = dynamic_cast<SampleXEditor*> (editor.get());
+    REQUIRE (ed != nullptr);
+    editor->setSize (SampleXEditor::baseWidth, SampleXEditor::baseHeight);
+
+    auto& flip = ed->getFlipPanel();
+    flip.analyseSynchronously();
+    REQUIRE (flip.getAnalysis().has_value());
+    CHECK (flip.getAnalysis()->drumLoop);
+    CHECK (std::abs (flip.getAnalysis()->bpm - 96.0) < 1.0);
+
+    flip.setSeed (5);
+    flip.setAlgorithm (core::FlipAlgorithm::automatic);
+    const int made = flip.generate();
+    INFO (flip.getSummary());
+    CHECK (made >= 8);
+
+    CHECK (p.getCues().find (*old) == nullptr);
+    REQUIRE (p.getCues().find (*locked) != nullptr);
+    CHECK (p.getCues().find (*locked)->playback.midiNote == -1);
+    CHECK (p.getCues().find (*locked)->locked);
+
+    int kicks = 0, hats = 0;
+    for (const auto& c : p.getCues().cues())
+    {
+        if (c.playback.midiNote >= 36 && c.playback.midiNote < 40)
+        {
+            CHECK (juce::String (c.name).startsWith ("KICK"));
+            ++kicks;
+        }
+        if (c.playback.midiNote >= 44 && c.playback.midiNote < 48)
+        {
+            CHECK (c.playback.chokeGroup == 1);
+            ++hats;
+        }
+    }
+    CHECK (kicks >= 2);
+    CHECK (hats >= 2);
+
+    // Pad 1 plays the kick.
+    juce::AudioBuffer<float> buffer (2, 512);
+    juce::MidiBuffer midi;
+    p.prepareToPlay (44100.0, 512);
+    midi.addEvent (juce::MidiMessage::noteOn (1, 36, 1.0f), 0);
+    p.processBlock (buffer, midi);
+    CHECK (buffer.getMagnitude (0, 0, 512) > 0.05f);
+
+    // Full level: soft notes play loud.
+    p.setFullLevel (true);
+    CHECK (p.getFullLevel());
+
+    // One undo step restores the old pad layout.
+    CHECK (p.undo());
+    CHECK (p.getCues().find (*old) != nullptr);
+    CHECK (p.getCues().find (*old)->playback.midiNote == 36);
+    CHECK (p.redo());
+
+    // Master effects are parameters and are saved.
+    *p.fxTape = 0.4f;
+    *p.fxFilter = -0.5f;
+    juce::MemoryBlock state;
+    p.getStateInformation (state);
+    SampleXProcessor q;
+    q.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    q.pollBackgroundWork();
+    CHECK_THAT (q.fxTape->get(), Catch::Matchers::WithinAbs (0.4, 1e-4));
+    CHECK_THAT (q.fxFilter->get(), Catch::Matchers::WithinAbs (-0.5, 1e-4));
+
+    // Select a pad cue so the snapshot shows the selection, the S/E flags and the parameters.
+    for (const auto& c : p.getCues().cues())
+        if (c.playback.midiNote == 40)
+            p.selectCue (c.id);
+    ed->refreshControls();
+    auto image = editor->createComponentSnapshot (editor->getLocalBounds());
+    CHECK (image.isValid());
+
+    if (auto outPath = juce::SystemStats::getEnvironmentVariable ("SAMPLEX_SNAPSHOT", {}); outPath.isNotEmpty())
+    {
+        juce::File out (outPath.replace (".png", "-flip.png"));
+        out.deleteFile();
+        juce::FileOutputStream stream (out);
+        juce::PNGImageFormat().writeImageToStream (image, stream);
+    }
+    p.releaseResources();
+}

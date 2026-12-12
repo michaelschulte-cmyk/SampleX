@@ -5,7 +5,9 @@ add_library(samplex_core STATIC
     src/PeakCache.cpp
     src/VoiceEngine.cpp
     src/SmartCut.cpp
-    src/Heritage.cpp)
+    src/Heritage.cpp
+    src/Analysis.cpp
+    src/Flip.cpp)
 
 add_library(samplex::core ALIAS samplex_core)
 

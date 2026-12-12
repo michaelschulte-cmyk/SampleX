@@ -3,9 +3,11 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "HeritagePrinter.h"
+#include "MasterFx.h"
 #include "SourceManager.h"
 #include "StateSerializer.h"
 #include "samplex/core/Cue.h"
+#include "samplex/core/Flip.h"
 #include "samplex/core/VoiceEngine.h"
 #include "samplex/core/RealtimeExchange.h"
 #include "samplex/core/SpscQueue.h"
@@ -129,10 +131,21 @@ public:
     /** Last tempo the host reported, 0 if none. */
     [[nodiscard]] double getHostTempo() const noexcept { return hostTempo.load (std::memory_order_relaxed); }
 
+    // Flip (Phase 12, message thread) ---------------------------------------------------
+    /** Puts a flip on the pads of one bank (notes 36 + 16 * bank ...), as one undo step.
+        Unlocked cues on those notes are removed, locked ones only lose the note. The flip's
+        cues are new cues of the active source. Returns how many were made. */
+    int applyFlip (const core::FlipResult& flip, int bank = 0);
+
     // Heritage (Phase 10) ---------------------------------------------------------
     /** True while the cue's print (record stage) is being rendered; it plays dry meanwhile. */
     [[nodiscard]] bool isHeritageRendering (core::CueId id) const { return heritagePrinter.isRendering (id); }
     [[nodiscard]] bool isHeritageBusy() const { return heritagePrinter.isBusy(); }
+
+    /** Full level: every note plays at full velocity (MIDI and pads), like the classic
+        hardware switch. Not saved with the project; a performance switch. */
+    void setFullLevel (bool on) noexcept { fullLevel.store (on, std::memory_order_relaxed); ++revision; }
+    [[nodiscard]] bool getFullLevel() const noexcept { return fullLevel.load (std::memory_order_relaxed); }
 
     /** Pads in the GUI. Velocity 0..1. */
     void padPressed (int note, float velocity);
@@ -159,6 +172,10 @@ public:
     juce::AudioParameterFloat* outputGain = nullptr; // dB, automatable
     juce::AudioParameterFloat* globalPitch = nullptr; // semitones, whole instrument, automatable
     juce::AudioParameterFloat* globalFine = nullptr;  // cents, automatable
+    juce::AudioParameterFloat* fxTape = nullptr;      // master effects, 0..1 (filter -1..+1), automatable
+    juce::AudioParameterFloat* fxCrush = nullptr;
+    juce::AudioParameterFloat* fxFilter = nullptr;
+    juce::AudioParameterFloat* fxSpace = nullptr;
 
     void setKeyMode (core::KeyMode mode);
     [[nodiscard]] core::KeyMode getKeyMode() const noexcept { return keyMode; }
@@ -241,7 +258,10 @@ private:
     std::atomic<float> cpuLoad { 0.0f }, peakL { 0.0f }, peakR { 0.0f };
     std::atomic<int> soundingVoices { 0 };
     std::atomic<double> hostTempo { 0.0 };
+    std::atomic<bool> fullLevel { false };
     HeritagePrinter heritagePrinter;
+    MasterFx masterFx;
+    std::array<float, 4> lastSavedFx {};
     juce::SmoothedValue<float> gainSmoother { 1.0f };
     double currentSampleRate = 48000.0;
     float lastSavedOutputDb = 0.0f, lastSavedPitch = 0.0f, lastSavedFine = 0.0f;

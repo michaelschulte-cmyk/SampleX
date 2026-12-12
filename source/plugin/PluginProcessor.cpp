@@ -22,6 +22,21 @@ SampleXProcessor::SampleXProcessor()
                                                 juce::AudioParameterFloatAttributes().withLabel ("ct"));
     addParameter (globalFine);
 
+    const auto percent = juce::AudioParameterFloatAttributes()
+        .withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v * 100.0f)) + " %"; });
+    fxTape = new juce::AudioParameterFloat (juce::ParameterID { "fxTape", 1 }, "Tape Saturation", juce::NormalisableRange<float> (0.0f, 1.0f), 0.0f, percent);
+    fxCrush = new juce::AudioParameterFloat (juce::ParameterID { "fxCrush", 1 }, "Bit Crush", juce::NormalisableRange<float> (0.0f, 1.0f), 0.0f, percent);
+    fxFilter = new juce::AudioParameterFloat (juce::ParameterID { "fxFilter", 1 }, "Filter (LP/HP)", juce::NormalisableRange<float> (-1.0f, 1.0f), 0.0f,
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
+        {
+            if (v < -0.02f) return "LP " + juce::String (juce::roundToInt (MasterFx::lowpassCutoffFor (v))) + " Hz";
+            if (v > 0.02f) return "HP " + juce::String (juce::roundToInt (MasterFx::highpassCutoffFor (v))) + " Hz";
+            return juce::String ("Off");
+        }));
+    fxSpace = new juce::AudioParameterFloat (juce::ParameterID { "fxSpace", 1 }, "Space", juce::NormalisableRange<float> (0.0f, 1.0f), 0.0f, percent);
+    for (auto* p : { fxTape, fxCrush, fxFilter, fxSpace })
+        addParameter (p);
+
     rebuildInstrument();
     refreshStateCache();
     startTimerHz (30);
@@ -33,10 +48,11 @@ SampleXProcessor::~SampleXProcessor()
     sources.clear();
 }
 
-void SampleXProcessor::prepareToPlay (double sampleRate, int)
+void SampleXProcessor::prepareToPlay (double sampleRate, int maxBlock)
 {
     currentSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
     voices.prepare (sampleRate);
+    masterFx.prepare (currentSampleRate, maxBlock);
     gainSmoother.reset (currentSampleRate, 0.02);
     gainSmoother.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (outputGain->get(), -48.0f));
 }
@@ -89,7 +105,7 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             return;
         }
 
-        voices.noteOn (snapshot, channel, note, velocity);
+        voices.noteOn (snapshot, channel, note, fullLevel.load (std::memory_order_relaxed) ? 1.0f : velocity);
         audioToGui.push (ev); // pad lights
     };
 
@@ -153,6 +169,7 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     }
 
     renderUpTo (numSamples);
+    masterFx.process (buffer, numChannels, numSamples, { fxTape->get(), fxCrush->get(), fxFilter->get(), fxSpace->get() });
 
     // Output gain (smoothed), meters, status.
     gainSmoother.setTargetValue (juce::Decibels::decibelsToGain (outputGain->get(), -48.0f));
@@ -719,6 +736,65 @@ int SampleXProcessor::applySmartCut (core::SourceRange range, const std::vector<
     return made;
 }
 
+int SampleXProcessor::applyFlip (const core::FlipResult& flip, int bank)
+{
+    endCueEditGesture();
+
+    const auto len = sources.lengthOf (activeSource);
+    if (len <= 0 || flip.cues.empty())
+        return 0;
+
+    bank = juce::jlimit (0, 3, bank);
+    const int firstNote = 36 + bank * 16;
+    auto before = cues;
+
+    // Clear the bank: unlocked cues on its notes go, locked ones keep their audio and settings.
+    std::vector<core::CueId> remove;
+    for (const auto& c : cues.cues())
+        if (c.playback.midiNote >= firstNote && c.playback.midiNote < firstNote + 16)
+        {
+            if (c.locked)
+            {
+                // Locked cues refuse playback edits; unlock briefly to free the note.
+                auto pb = c.playback;
+                pb.midiNote = -1;
+                cues.setLocked (c.id, false);
+                cues.setPlayback (c.id, pb);
+                cues.setLocked (c.id, true);
+            }
+            else
+                remove.push_back (c.id);
+        }
+    for (const auto id : remove)
+        cues.removeCue (id);
+
+    core::CueId first;
+    int made = 0;
+    for (const auto& fc : flip.cues)
+    {
+        const auto id = cues.addCue (activeSource, fc.range.start, fc.range.end, len, fc.name);
+        if (! id)
+            continue;
+
+        auto pb = fc.playback;
+        pb.midiNote = firstNote + juce::jlimit (0, 15, fc.pad);
+        cues.setPlayback (*id, pb);
+        cues.setColour (*id, core::cuePalette[static_cast<size_t> (fc.colourIndex & 15)]);
+        if (! first.isValid())
+            first = *id;
+        ++made;
+    }
+
+    if (made > 0 || ! remove.empty())
+    {
+        if (first.isValid())
+            selectedCue = first;
+        commitCueChange (std::move (before), "Flip");
+    }
+
+    return made;
+}
+
 void SampleXProcessor::padPressed (int note, float velocity)
 {
     guiToAudio.push ({ GuiEvent::Type::noteOn, juce::jlimit (0, 127, note), juce::jlimit (0.01f, 1.0f, velocity) });
@@ -849,7 +925,9 @@ void SampleXProcessor::pollBackgroundWork()
 bool SampleXProcessor::parametersChangedSinceSave() const noexcept
 {
     return std::abs (outputGain->get() - lastSavedOutputDb) > 1e-4f || std::abs (globalPitch->get() - lastSavedPitch) > 1e-4f
-        || std::abs (globalFine->get() - lastSavedFine) > 1e-4f;
+        || std::abs (globalFine->get() - lastSavedFine) > 1e-4f
+        || std::abs (fxTape->get() - lastSavedFx[0]) > 1e-4f || std::abs (fxCrush->get() - lastSavedFx[1]) > 1e-4f
+        || std::abs (fxFilter->get() - lastSavedFx[2]) > 1e-4f || std::abs (fxSpace->get() - lastSavedFx[3]) > 1e-4f;
 }
 
 void SampleXProcessor::refreshStateCache()
@@ -867,6 +945,11 @@ void SampleXProcessor::refreshStateCache()
     lastSavedOutputDb = state.outputDb;
     lastSavedPitch = state.globalPitch;
     lastSavedFine = state.globalFine;
+    state.fxTape = fxTape->get();
+    state.fxCrush = fxCrush->get();
+    state.fxFilter = fxFilter->get();
+    state.fxSpace = fxSpace->get();
+    lastSavedFx = { state.fxTape, state.fxCrush, state.fxFilter, state.fxSpace };
     auto block = StateSerializer::toBinary (state);
     std::scoped_lock lock (stateMutex);
     stateCache = std::move (block);
@@ -886,6 +969,10 @@ void SampleXProcessor::applyState (const ProjectState& state)
     *outputGain = state.outputDb;
     *globalPitch = state.globalPitch;
     *globalFine = state.globalFine;
+    *fxTape = state.fxTape;
+    *fxCrush = state.fxCrush;
+    *fxFilter = state.fxFilter;
+    *fxSpace = state.fxSpace;
     armLearn ({});
 
     if (chopping)

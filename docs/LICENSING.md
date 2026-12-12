@@ -80,6 +80,9 @@ kommerziellen Release alle Punkte mit „PRÜFEN“ juristisch bestätigen lasse
 
 ### Marken
 - „MPC“, „Akai“, „E-mu“, „SP-1200“, „Maschine“, „Serato“ usw. sind Marken Dritter.
+- SampleX und MZO Beatz sind mit diesen Herstellern nicht verbunden. In der Oberfläche
+  heißen die Charaktere „Heritage 60/950/1200/3000“; Gerätenamen stehen nur beschreibend in
+  Tooltips und Doku („inspiriert von …“).
   In der UI nur eigene Namen (Heritage 60, Heritage 950, Heritage 1200 …). In
   Marketing höchstens „inspiriert vom Klang klassischer Sampler der 80er/90er“;
   konkrete Gerätenennung in Werbung juristisch PRÜFEN.

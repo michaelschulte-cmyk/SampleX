@@ -10,7 +10,8 @@ add_executable(samplex_core_tests
     core/SpscQueueTests.cpp
     core/ElasticTests.cpp
     core/SmartCutTests.cpp
-    core/HeritageTests.cpp)
+    core/HeritageTests.cpp
+    core/AnalysisTests.cpp)
 
 target_link_libraries(samplex_core_tests PRIVATE samplex::core Catch2::Catch2WithMain)
 

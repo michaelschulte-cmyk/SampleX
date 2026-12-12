@@ -23,6 +23,7 @@ struct ProjectState
     float outputDb = 0.0f;         // output parameter (Phase 7)
     float globalPitch = 0.0f;      // semitones, whole instrument (v5)
     float globalFine = 0.0f;       // cents (v5)
+    float fxTape = 0.0f, fxCrush = 0.0f, fxFilter = 0.0f, fxSpace = 0.0f; // master effects (v5)
 };
 
 /** Versioned, validating (de)serialisation of ProjectState.

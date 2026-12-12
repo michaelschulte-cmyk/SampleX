@@ -16,6 +16,7 @@ namespace ids
         velSens ("velocitySensitivity"), loopStart ("loopStart"), loopEnd ("loopEnd"), choke ("choke"),
         note ("note"), channel ("channel"), keyMode ("keyMode"), chromaticCue ("chromaticCue"),
         layerOnCollision ("layerOnCollision"), outputDb ("outputDb"), globalPitch ("globalPitch"), globalFine ("globalFine"),
+        fxTape ("fxTape"), fxCrush ("fxCrush"), fxFilter ("fxFilter"), fxSpace ("fxSpace"),
         timeMode ("timeMode"), stretch ("stretch"), syncBeats ("syncBeats"),
         heritage ("Heritage"), hModel ("model"), hRate ("rate"), hBits ("bits"), hQuant ("quantizer"),
         hInput ("inputFilter"), hDac ("dac"), hFilter ("filterHz"), hReso ("resonance"), hDrive ("driveDb"),
@@ -159,6 +160,10 @@ juce::ValueTree toValueTree (const ProjectState& state)
     root.setProperty (ids::outputDb, state.outputDb, nullptr);
     root.setProperty (ids::globalPitch, state.globalPitch, nullptr);
     root.setProperty (ids::globalFine, state.globalFine, nullptr);
+    root.setProperty (ids::fxTape, state.fxTape, nullptr);
+    root.setProperty (ids::fxCrush, state.fxCrush, nullptr);
+    root.setProperty (ids::fxFilter, state.fxFilter, nullptr);
+    root.setProperty (ids::fxSpace, state.fxSpace, nullptr);
 
     juce::ValueTree sources (ids::sources);
 
@@ -281,6 +286,15 @@ std::optional<ProjectState> fromValueTree (const juce::ValueTree& root)
         const auto gp = readFloat (root, ids::globalPitch, 0.0f), gf = readFloat (root, ids::globalFine, 0.0f);
         state.globalPitch = std::isfinite (gp) ? juce::jlimit (-24.0f, 24.0f, gp) : 0.0f;
         state.globalFine = std::isfinite (gf) ? juce::jlimit (-100.0f, 100.0f, gf) : 0.0f;
+        const auto unit = [&root] (const juce::Identifier& key, float lo)
+        {
+            const auto v = readFloat (root, key, 0.0f);
+            return std::isfinite (v) ? juce::jlimit (lo, 1.0f, v) : 0.0f;
+        };
+        state.fxTape = unit (ids::fxTape, 0.0f);
+        state.fxCrush = unit (ids::fxCrush, 0.0f);
+        state.fxFilter = unit (ids::fxFilter, -1.0f);
+        state.fxSpace = unit (ids::fxSpace, 0.0f);
 
         if (const core::CueId chromatic { readId (root, ids::chromaticCue) }; state.cues.find (chromatic) != nullptr)
             state.chromaticCue = chromatic;

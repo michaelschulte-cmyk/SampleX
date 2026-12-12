@@ -41,14 +41,17 @@ Geplant → In Entwicklung → Implementiert → Gebaut → Automatisch getestet
 | SmartCut | BPM/Beat/Downbeat | 9 | Geplant | – |
 | SmartCut | Tonart/Grundton | 9 | Geplant | – |
 | SmartCut | Find Samples / Smart Discovery | 9 | Geplant | – |
-| Heritage | Heritage 60/950/1200/3000/XL (inspiriert) | 10 | Geplant | – |
+| Heritage | Heritage 60/950/1200/3000 (inspiriert) | 10 | Gebaut, synthetisch gemessen | tests/core [heritage]; XL fehlt; kein Hörtest |
 | Heritage | MZO-Charaktere | 10 | Geplant | – |
-| Heritage | DNA-Designer, Hybrid | 10 | Geplant | – |
-| Heritage | 33/45-RPM-Workflow | 10 | Geplant | – |
+| Heritage | DNA-Designer, Hybrid | 10 | DNA-Panel gebaut, Hybrid fehlt | tests/plugin [heritage] |
+| Heritage | 33/45-RPM-Workflow | 10 | Gebaut | Rec Pitch + Ausgleich |
 | Resample | Resample → neues Asset | 11 | Geplant | – |
 | Export | Audio-/MIDI-Export, Drag-out | 11 | Geplant | – |
 | Export | Original Groove, Retrospective Capture | 11 | Geplant | – |
-| Flip AI | Regelbasierte Flip-Engine mit Seeds | 12 | Geplant | – |
+| Flip AI | Regelbasierte Flip-Engine mit Seeds | 12 | Erste Stufe gebaut (Auto, Drum Kit, Melodic Chop, Re-order) | tests/core [flip], tests/plugin [flip]; nur synthetisch |
+| Flip AI | Analyse: Kick/Snare/Hat, Tempo, Tonart, Drumloop | 12 | Gebaut (Heuristik) | tests/core [analysis]; nur synthetisch |
+| Master | Tape, Bit Crush, Filter LP/HP, Space, Output | 10 | Gebaut | Parameter automatierbar, im State |
+| Performance | Global Pitch/Fine, Full Level | 10 | Gebaut | tests/plugin [global], [flip] |
 | Flip AI | Natürliche Sprache → Parameter (lokal) | 12 | Geplant | – |
 | StemX | Stem-Separation lokal | 13 | Geplant | – |
 | Format | VST3 (leere Hülle) | 2 | Automatisch getestet | pluginval Strictness 10 bestanden auf Linux, macOS arm64, Windows x64 (CI) |

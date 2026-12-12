@@ -55,7 +55,7 @@ Referenzprodukten und historischen Samplern, Lizenzlage, Doku-Gerüst.
 - Offline-Thread, ehrliche Unsicherheit, sofortige Korrektur.
 - **Gate**: Evaluation auf legal beschafftem, annotiertem Material.
 
-## Phase 10 – Heritage und DNA
+## Phase 10 – Heritage und DNA ✅ erste Stufe (60/950/1200/3000 inspiriert, DNA-Panel, Record-/Playback-Stage, 33/45; XL, MZO-Charaktere, Hybrid offen)
 - Heritage 60/950/1200/3000/XL (inspiriert), MZO-Charaktere, DNA-Designer, Hybrid.
 - Trennung Record-Stage/Playback-Stage, 33/45-RPM-Workflow.
 - **Gate**: Jede Maschine eigene DSP-Architektur, dokumentiert vs. geschätzt markiert.
@@ -64,7 +64,7 @@ Referenzprodukten und historischen Samplern, Lizenzlage, Doku-Gerüst.
 - Resample-Button, neue Assets, Audio-/MIDI-Export, Drag-out, Original Groove,
   Retrospective MIDI Capture.
 
-## Phase 12 – Flip AI (regelbasiert zuerst)
+## Phase 12 – Flip AI (regelbasiert zuerst) ✅ erste Stufe vorgezogen (Analyse + Auto/Drum Kit/Melodic Chop/Re-order, siehe docs/FLIP_ENGINE.md)
 - Techniken + Stilprofile als nachvollziehbare Regeln, Seeds, Kandidaten-Bewertung.
 - Sperren, Neu generieren, Kombinieren, alles editierbar.
 

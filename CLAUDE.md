@@ -113,12 +113,19 @@ mit `xvfb-run -a ctest ...`). Sanitizer-Lauf: `-DSAMPLEX_BUILD_PLUGIN=OFF -DCMAK
 - Phase 9 (2026-12-12): SmartCut erste Stufe: Transienten (Spectral Flux + Zeitbereichs-Verfeinerung,
   Schnitt 0,25 ms vor dem Anschlag, nie danach), Equal slices, Beat-Grid (Host-Tempo), Vorschau im
   Waveform, „Create cues“ = 1 Undo-Schritt, lange Dateien im Hintergrund. Nur synthetisch gemessen.
+- Phase 10 + Teile von 12 (2026-12-12, auf Michaels Feedback): Pads auf Computertasten (zuweisbar),
+  Cues verschieben/Ränder ziehen, Heritage 60/950/1200/3000 (inspiriert; Record-Stage als Print im
+  Hintergrund, Playback-Stage mit Treppen-DAC + Filter), DNA-Panel, Global Pitch/Fine, Zoom-Knöpfe +
+  Pinch, Drops überall (Pfade/URLs), Master-FX (Tape/Crush/Filter/Space), Full Level, Flip-Analyse
+  (Kick/Snare/Hat, Tempo, Tonart, Drumloop – Heuristik) und Flip (Auto/Drum Kit/Melodic Chop/Re-order),
+  neues Layout nach Referenzbild 2 (1280×960, Start 85 %). State v5. 79 Kern- (inkl. ASan/UBSan) und
+  30 Integrationstests grün, pluginval Strictness 10 bestanden. Flip/Heritage nur synthetisch gemessen.
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
 - Michael (2026-12-12): „stelle erst alles fertig, ich teste dann“ → Phasen ohne
   Zwischenfreigabe durcharbeiten, nur bei Entscheidungen/Blockern melden.
 
 ## Exakter Fortsetzungspunkt
-Phase 10: Heritage/DNA (inspirierte Maschinen-Charaktere, Record-/Playback-Stage), siehe ROADMAP.md.
-Danach 11 (Resampling/Export), 12 (Flip regelbasiert). Offen aus Phase 9: Tempo-/Beat-Erkennung,
-Evaluation auf echtem Material.
+Michaels Test des Installers mit Layout 2, Flip und Heritage abwarten bzw. Feedback umsetzen.
+Danach 11 (Resampling/Export). Offen: Heritage XL/MZO-Charaktere/Hybrid, Flip-Evaluation auf echtem
+Material, Note Repeat / Pad Copy / Mute-Solo (im Referenzbild, noch nicht gebaut).
 Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.

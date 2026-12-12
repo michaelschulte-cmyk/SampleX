@@ -2,8 +2,11 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "ContextBar.h"
 #include "CuePanel.h"
+#include "FlipPanel.h"
 #include "LookAndFeel.h"
+#include "VintageBar.h"
 #include "PadGrid.h"
 #include "HeritagePanel.h"
 #include "SmartCutPanel.h"
@@ -15,9 +18,11 @@ namespace samplex
 
 class SampleXProcessor;
 
-/** SampleX editor (Phase 7), laid out after design/reference_heritage_v1.jpeg:
-    header with wordmark and status display, dark waveform panel with toolbar and the cue
-    parameter strip, ivory performance zone with banks, pads and output.
+/** SampleX editor, laid out after Michael's second design reference (2026-12-12):
+    header with wordmark, source display and status; dark panel with toolbar, coloured
+    waveform, the Sample Flip box, vintage character and contextual controls; ivory
+    performance zone with bank / full level / global pitch, pads and pad parameters; master
+    effects row; status line. Only working controls are shown.
 
     Everything is drawn at a fixed design size (baseWidth × baseHeight) and scaled as a whole,
     so the layout stays identical from 75 % to 200 %. Edition (Heritage/Midnight) and scale are
@@ -35,7 +40,7 @@ class SampleXEditor final : public juce::AudioProcessorEditor,
 {
 public:
     static constexpr int baseWidth = 1280;
-    static constexpr int baseHeight = 820;
+    static constexpr int baseHeight = 960;
 
     explicit SampleXEditor (SampleXProcessor&);
     ~SampleXEditor() override;
@@ -60,6 +65,10 @@ public:
     [[nodiscard]] SmartCutPanel& getSmartCutPanel() noexcept { return smartCutPanel; }
     void toggleHeritage();
     [[nodiscard]] HeritagePanel& getHeritagePanel() noexcept { return heritagePanel; }
+    [[nodiscard]] FlipPanel& getFlipPanel() noexcept { return flipPanel; }
+    [[nodiscard]] PadGrid& getPads() noexcept { return pads; }
+    /** Updates every control from the processor (the timer does this on each revision). */
+    void refreshControls();
 
 private:
     struct Content final : public juce::Component
@@ -75,10 +84,11 @@ private:
     void openFileChooser (bool relink);
     void addCueFromSelection();
     void selectNeighbourCue (int direction);
-    void refreshControls();
     void drawWordmark (juce::Graphics&, juce::Rectangle<float>);
     void drawStatusDisplay (juce::Graphics&, juce::Rectangle<int>);
     void drawMeter (juce::Graphics&, juce::Rectangle<int>, float level, float peakHold);
+    void drawBox (juce::Graphics&, juce::Rectangle<int>, const juce::String& title, bool dark);
+    void overlayChanged();
     [[nodiscard]] juce::String describeSource() const;
 
     SampleXProcessor& processor;
@@ -88,6 +98,9 @@ private:
 
     WaveformView waveform;
     CuePanel cuePanel;
+    ContextBar contextBar;
+    VintageBar vintageBar;
+    FlipPanel flipPanel;
     SmartCutPanel smartCutPanel;
     HeritagePanel heritagePanel;
     PadGrid pads;
@@ -96,19 +109,27 @@ private:
         relinkButton { "Relink..." }, addCueButton { "Add Cue" }, deleteButton { "Delete" }, lockButton { "Lock" },
         undoButton { "Undo" }, redoButton { "Redo" }, chopButton { "Live Chop" }, smartCutButton { "SmartCut" }, heritageToolButton { "Heritage" },
         heritageButton { "Heritage" }, midnightButton { "Midnight" };
-    juce::TextButton bankButtons[4];
+    juce::TextButton bankButtons[4], fullLevelButton { "FULL LEVEL" };
     juce::ComboBox sourceBox, keyModeBox, scaleBox;
     juce::ToggleButton layerButton { "Layer same note" };
-    juce::Slider outputKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
+    struct FxKnob
+    {
+        juce::Slider slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
+        juce::String line1, line2;
+        std::unique_ptr<juce::SliderParameterAttachment> attachment;
+        juce::Rectangle<int> textArea;
+    };
+    FxKnob tapeKnob, crushKnob, filterKnob, spaceKnob, outputKnob;
+    [[nodiscard]] std::array<FxKnob*, 5> fxKnobs() noexcept { return { &tapeKnob, &crushKnob, &filterKnob, &spaceKnob, &outputKnob }; }
     juce::Slider globalPitchKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow },
                  globalFineKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
     std::unique_ptr<juce::SliderParameterAttachment> pitchAttachment, fineAttachment;
     juce::Rectangle<int> globalArea;
-    std::unique_ptr<juce::SliderParameterAttachment> outputAttachment;
     std::unique_ptr<juce::FileChooser> chooser;
 
-    juce::Rectangle<int> headerArea, statusArea, wavePanel, toolbarArea, infoArea, stripArea,
-        perfArea, bankArea, padArea, outputArea, meterArea;
+    juce::Rectangle<int> headerArea, wordmarkArea, displayArea, tabsArea, statusRow, wavePanel, toolbarArea, waveArea,
+        flipArea, vintageArea, contextArea, overlayArea, perfArea, bankArea, padArea, paramArea,
+        fxArea, meterArea, footerArea;
     juce::String lastInfo;
     std::uint64_t lastRevision = ~0ull;
     float meterL = 0.0f, meterR = 0.0f, holdL = 0.0f, holdR = 0.0f;

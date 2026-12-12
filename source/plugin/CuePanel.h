@@ -9,15 +9,15 @@ namespace samplex
 
 class SampleXProcessor;
 
-/** Parameter strip for the selected cue (design zone 3: under the waveform, dark).
-    Every control writes through SampleXProcessor::setCuePlayback; knob drags are grouped
-    into one undo step. Laid out for a 1248 × 128 area at 100 % scale. */
+/** "Pad parameters" of the selected cue, on the ivory chassis beside the pads: volume, pan,
+    start/end, velocity, loop crossfade, play mode, loop direction, note (with Learn), MIDI
+    channel, choke group and the reverse / mono / chromatic switches. Pitch, time and the
+    envelope live in the contextual controls above (ContextBar). Knob drags are one undo step. */
 class CuePanel final : public juce::Component
 {
 public:
     explicit CuePanel (SampleXProcessor&);
 
-    /** Re-reads the selected cue. Call when the processor revision changes. */
     void refresh();
 
     void paint (juce::Graphics&) override;
@@ -28,13 +28,13 @@ public:
 private:
     struct Knob
     {
-        juce::Slider slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
+        juce::Slider slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
         juce::String name;
-        juce::Rectangle<int> labelArea;
+        std::function<juce::String (double)> format;
+        juce::Rectangle<int> textArea;
     };
 
-    void setupKnob (Knob&, const juce::String& name, double min, double max, double step, double def, const juce::String& suffix, bool big = false);
-    void setupCombo (juce::ComboBox&, const juce::String& name);
+    void setupKnob (Knob&, const juce::String& name, double min, double max, double step, double def);
     void apply (const std::function<void (core::CuePlayback&)>& change);
     [[nodiscard]] juce::String formatTime (core::SamplePosition) const;
 
@@ -42,16 +42,12 @@ private:
     core::CueId shownCue;
     bool updating = false;
 
-    juce::ComboBox modeBox, loopBox, chokeBox, noteBox, channelBox, timeBox;
-    std::vector<std::pair<juce::ComboBox*, juce::String>> comboLabels;      // label above
-    std::vector<std::pair<juce::Component*, juce::String>> inlineLabels;    // label to the left
-    juce::Slider stretchBar { juce::Slider::LinearBar, juce::Slider::TextBoxLeft },
-                 beatsBar { juce::Slider::LinearBar, juce::Slider::TextBoxLeft };
+    juce::ComboBox modeBox, loopBox, chokeBox, noteBox, channelBox;
     juce::ToggleButton reverseButton { "Reverse" }, monoButton { "Mono" }, chromaticButton { "Chromatic" };
     juce::TextButton learnButton { "Learn" };
-    Knob pitch, fine, gain, pan, attack, release, xfade, velocity;
-    juce::Rectangle<int> infoArea, pitchValueArea, fineValueArea;
-    std::vector<int> separators;
+    Knob gain, pan, velocity, xfade;
+    juce::Rectangle<int> headerArea, startArea, endArea;
+    std::vector<std::pair<juce::Component*, juce::String>> labels;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CuePanel)
 };

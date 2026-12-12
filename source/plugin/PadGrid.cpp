@@ -188,7 +188,7 @@ juce::Rectangle<int> PadGrid::padBounds (int pad) const
     const float cw = static_cast<float> (gridArea.getWidth()) / 4.0f;
     const float ch = static_cast<float> (gridArea.getHeight()) / 4.0f;
     return juce::Rectangle<float> (static_cast<float> (gridArea.getX()) + col * cw, static_cast<float> (gridArea.getY()) + row * ch, cw, ch)
-               .reduced (5.0f, 4.0f).toNearestInt();
+               .reduced (8.0f, 6.0f).toNearestInt();
 }
 
 int PadGrid::padAt (juce::Point<int> p) const
@@ -202,12 +202,16 @@ int PadGrid::padAt (juce::Point<int> p) const
 
 void PadGrid::paint (juce::Graphics& g)
 {
-    // The pad well.
-    g.setColour (theme::panelWell);
-    g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
+    // The pad tray: a recessed light panel like the reference.
+    const auto tray = getLocalBounds().toFloat();
+    g.setColour (theme::chassisShade);
+    g.fillRoundedRectangle (tray, 10.0f);
+    g.setColour (theme::chassisEdge.withAlpha (0.8f));
+    g.drawRoundedRectangle (tray.reduced (0.5f), 10.0f, 1.0f);
     static_assert (std::tuple_size_v<KeyMap> == 16);
 
     const auto selected = processor.getSelectedCue();
+    const char bankLetter = static_cast<char> ('A' + bank);
 
     for (int pad = 0; pad < 16; ++pad)
     {
@@ -225,92 +229,95 @@ void PadGrid::paint (juce::Graphics& g)
             }
 
         const bool pressed = pad == pressedPad;
+        const bool isSelected = mapped != nullptr && mapped->id == selected;
         const float glowAmount = glow[static_cast<size_t> (pad)];
+        const auto cueColour = mapped != nullptr ? juce::Colour (mapped->colourArgb) : theme::chassisEdge;
 
-        // Selection / drop / hit halo (restrained, like the reference's active pad).
-        if (pad == dropPad || glowAmount > 0.0f || (mapped != nullptr && mapped->id == selected))
-        {
-            const auto halo = pad == dropPad ? theme::brandCopper : theme::ledAmber;
-            const float a = pad == dropPad ? 1.0f : juce::jmax (glowAmount, mapped != nullptr && mapped->id == selected ? 0.55f : 0.0f);
-            g.setColour (halo.withAlpha (0.9f * a));
-            g.drawRoundedRectangle (r.expanded (2.0f), 6.0f, 2.0f);
-        }
-
-        // Pad body: ivory, soft vertical light, shadow; pressed pads sit lower.
-        g.setColour (juce::Colours::black.withAlpha (0.45f));
-        g.fillRoundedRectangle (r.translated (0.0f, pressed ? 0.5f : 2.0f), 5.0f);
-
+        // Drop shadow; pressed pads sit lower.
+        g.setColour (juce::Colours::black.withAlpha (0.22f));
+        g.fillRoundedRectangle (r.translated (0.0f, pressed ? 0.5f : 2.5f), 7.0f);
         if (pressed)
             r = r.translated (0.0f, 1.5f);
 
-        const auto body = mapped != nullptr ? theme::padIvory : theme::padIvory.interpolatedWith (theme::panelWell, 0.35f);
-        g.setGradientFill (juce::ColourGradient (body.brighter (0.06f), r.getX(), r.getY(), body.darker (0.08f), r.getX(), r.getBottom(), false));
-        g.fillRoundedRectangle (r, 5.0f);
+        // Soft glow in the cue colour around mapped pads (stronger on hits and selection).
+        if (mapped != nullptr || pad == dropPad)
+        {
+            const auto halo = pad == dropPad ? theme::brandCopper : cueColour;
+            const float a = pad == dropPad ? 0.9f : 0.28f + 0.5f * juce::jmax (glowAmount, isSelected ? 0.6f : 0.0f);
+            for (int i = 3; i >= 1; --i)
+            {
+                g.setColour (halo.withAlpha (a * 0.22f * static_cast<float> (4 - i)));
+                g.drawRoundedRectangle (r.expanded (static_cast<float> (i)), 7.0f + static_cast<float> (i), 1.6f);
+            }
+        }
+
+        // Body: cream with a soft vertical light; the selected pad glows amber like the reference.
+        auto body = mapped != nullptr ? theme::padIvory : theme::padIvory.interpolatedWith (theme::chassisShade, 0.45f);
+        if (isSelected)
+            body = theme::padIvory.interpolatedWith (theme::ledAmber, 0.45f);
+        g.setGradientFill (juce::ColourGradient (body.brighter (0.08f), r.getX(), r.getY(), body.darker (0.06f), r.getX(), r.getBottom(), false));
+        g.fillRoundedRectangle (r, 6.0f);
 
         if (glowAmount > 0.0f)
         {
-            g.setColour (theme::ledAmber.withAlpha (0.35f * glowAmount));
-            g.fillRoundedRectangle (r, 5.0f);
+            g.setColour (cueColour.withAlpha (0.35f * glowAmount));
+            g.fillRoundedRectangle (r, 6.0f);
         }
 
-        auto content = r.reduced (8.0f, 5.0f);
-        auto top = content.removeFromTop (14.0f);
+        // Border: cue colour for mapped pads, a neutral edge for empty ones.
+        g.setColour (mapped != nullptr ? cueColour.withAlpha (0.95f) : theme::chassisEdge.darker (0.1f));
+        g.drawRoundedRectangle (r.reduced (1.0f), 6.0f, mapped != nullptr ? 2.0f : 1.0f);
 
-        g.setColour (theme::padText.withAlpha (0.75f));
-        g.setFont (theme::label (12.0f, false));
-        g.drawText ("PAD " + juce::String (pad + 1).paddedLeft ('0', 2) + ":", top, juce::Justification::centredLeft);
+        auto content = r.reduced (11.0f, 8.0f);
+        auto top = content.removeFromTop (15.0f);
 
-        // Computer key of the pad (or the prompt while assigning), bottom right.
+        g.setColour (theme::padText.withAlpha (0.7f));
+        g.setFont (theme::label (13.5f, false));
+        g.drawText (juce::String::charToString (bankLetter) + juce::String (pad + 1).paddedLeft ('0', 2), top, juce::Justification::centredLeft);
+
+        // Computer key of the pad (or the prompt while assigning), top right.
         {
             const auto k = keys[static_cast<size_t> (pad)];
-            const auto keyArea = juce::Rectangle<float> (r.getRight() - 8.0f - 30.0f - 28.0f, r.getY() + 5.0f, 22.0f, 14.0f);
+            const auto keyArea = top.removeFromRight (20.0f).withSizeKeepingCentre (20.0f, 15.0f);
 
             if (pad == assigningPad)
             {
                 g.setColour (theme::brandCopper);
-                g.drawRoundedRectangle (r.reduced (1.0f), 5.0f, 2.0f);
+                g.drawRoundedRectangle (r.reduced (1.0f), 6.0f, 2.0f);
                 g.setFont (theme::label (11.5f));
-                g.drawText ("PRESS A KEY", r.reduced (8.0f, 5.0f).removeFromBottom (16.0f), juce::Justification::centredRight);
+                g.drawText ("PRESS A KEY", content.removeFromBottom (16.0f), juce::Justification::centredRight);
             }
             else if (k != 0)
             {
-                g.setColour (theme::padText.withAlpha (0.35f));
+                g.setColour (theme::padText.withAlpha (0.3f));
                 g.drawRoundedRectangle (keyArea, 3.0f, 1.0f);
-                g.setColour (theme::padText.withAlpha (0.7f));
-                g.setFont (theme::value (11.0f));
+                g.setColour (theme::padText.withAlpha (0.65f));
+                g.setFont (theme::value (10.5f));
                 g.drawText (juce::String::charToString (k).toUpperCase(), keyArea, juce::Justification::centred);
             }
         }
 
         if (mapped != nullptr)
         {
-            // Cue tag in the cue colour (number, not only colour, for colour-blind users).
-            const auto colour = juce::Colour (mapped->colourArgb);
-            auto tag = top.removeFromRight (30.0f);
-            g.setColour (colour);
-            g.fillRoundedRectangle (tag, 2.5f);
-            g.setColour (theme::displayLcd);
-            g.setFont (theme::label (11.5f));
-            g.drawText ("C" + juce::String (mapped->id.value).paddedLeft ('0', 2), tag, juce::Justification::centred);
+            // Small colour chip with the cue number (number, not only colour, for colour-blind users).
+            auto chip = top.removeFromRight (30.0f).withSizeKeepingCentre (28.0f, 13.0f).translated (-4.0f, 0.0f);
+            g.setColour (cueColour);
+            g.fillRoundedRectangle (chip, 2.5f);
+            g.setColour (juce::Colour (0xff1d1b18));
+            g.setFont (theme::label (10.5f));
+            g.drawText (juce::String (mapped->id.value).paddedLeft ('0', 2), chip, juce::Justification::centred);
 
             g.setColour (theme::padText);
-            g.setFont (theme::label (15.0f));
+            g.setFont (theme::label (16.0f));
             const auto name = mapped->name.empty() ? "CUE " + juce::String (mapped->id.value) : juce::String (mapped->name).toUpperCase();
             g.drawText (name + (layers > 1 ? "  +" + juce::String (layers - 1) : juce::String()),
-                        content.removeFromTop (18.0f), juce::Justification::centredLeft, true);
-
-            // Colour bar.
-            auto bar = content.removeFromBottom (5.0f);
-            g.setColour (theme::padText.withAlpha (0.15f));
-            g.fillRoundedRectangle (bar, 2.0f);
-            g.setColour (colour);
-            g.fillRoundedRectangle (bar, 2.0f);
+                        content.removeFromBottom (20.0f), juce::Justification::bottomLeft, true);
         }
         else
         {
-            g.setColour (theme::padText.withAlpha (0.45f));
+            g.setColour (theme::padText.withAlpha (0.4f));
             g.setFont (theme::label (13.0f, false));
-            g.drawText (CuePanel::noteName (note), content, juce::Justification::centredLeft, true);
+            g.drawText (CuePanel::noteName (note), content.removeFromBottom (18.0f), juce::Justification::bottomLeft, true);
         }
     }
 }

@@ -87,6 +87,11 @@ private:
     void updateZoomButtons();
 
     SampleXProcessor& processor;
+public:
+    /** The zoom buttons (+, -, Sel, Fit). The editor may move them into its toolbar. */
+    [[nodiscard]] std::array<juce::Button*, 4> getZoomButtons() noexcept { return { &zoomInButton, &zoomOutButton, &zoomSelButton, &zoomFitButton }; }
+
+private:
     juce::TextButton zoomOutButton { "-" }, zoomInButton { "+" }, zoomFitButton { "Fit" }, zoomSelButton { "Sel" };
     juce::Rectangle<int> laneArea, mainArea, overviewArea;
 
@@ -112,7 +117,7 @@ private:
     struct CueBar { core::CueId id; juce::Rectangle<float> bounds; };
     std::vector<CueBar> cueBars; // hit-testing, rebuilt on paint
 
-    static constexpr int laneHeight = 16;
+    static constexpr int laneHeight = 13;
     static constexpr int maxLanes = 4;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WaveformView)

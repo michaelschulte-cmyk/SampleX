@@ -1,4 +1,5 @@
 #include "samplex/core/SmartCut.h"
+#include "samplex/core/Fft.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,56 +10,6 @@ namespace samplex::core
 namespace
 {
     constexpr double pi = 3.14159265358979323846;
-
-    /** Small radix-2 FFT with precomputed twiddles; plain float math (std::complex
-        multiplication without -ffast-math goes through a slow NaN-checking helper). */
-    struct Fft
-    {
-        explicit Fft (size_t size) : n (size), cosTable (size / 2), sinTable (size / 2)
-        {
-            for (size_t i = 0; i < n / 2; ++i)
-            {
-                cosTable[i] = static_cast<float> (std::cos (2.0 * pi * static_cast<double> (i) / static_cast<double> (n)));
-                sinTable[i] = static_cast<float> (-std::sin (2.0 * pi * static_cast<double> (i) / static_cast<double> (n)));
-            }
-        }
-
-        void perform (std::vector<float>& re, std::vector<float>& im) const
-        {
-            for (size_t i = 1, j = 0; i < n; ++i)
-            {
-                size_t bit = n >> 1;
-                for (; j & bit; bit >>= 1)
-                    j ^= bit;
-                j ^= bit;
-                if (i < j)
-                {
-                    std::swap (re[i], re[j]);
-                    std::swap (im[i], im[j]);
-                }
-            }
-
-            for (size_t len = 2; len <= n; len <<= 1)
-            {
-                const size_t half = len / 2, step = n / len;
-                for (size_t i = 0; i < n; i += len)
-                    for (size_t k = 0; k < half; ++k)
-                    {
-                        const float wr = cosTable[k * step], wi = sinTable[k * step];
-                        const size_t u = i + k, v = u + half;
-                        const float tr = re[v] * wr - im[v] * wi;
-                        const float ti = re[v] * wi + im[v] * wr;
-                        re[v] = re[u] - tr;
-                        im[v] = im[u] - ti;
-                        re[u] += tr;
-                        im[u] += ti;
-                    }
-            }
-        }
-
-        size_t n;
-        std::vector<float> cosTable, sinTable;
-    };
 
     float monoAt (const AudioAsset& asset, SamplePosition i)
     {
@@ -72,9 +23,9 @@ namespace
     }
 }
 
-std::vector<SamplePosition> SmartCut::findOnsets (const AudioAsset& asset, SourceRange range, const SmartCutSettings& s)
+std::vector<float> SmartCut::novelty (const AudioAsset& asset, SourceRange range)
 {
-    constexpr int frameSize = 1024, hop = 256, bins = frameSize / 2;
+    constexpr int frameSize = 1024, hop = noveltyHop, bins = frameSize / 2;
     range.end = std::min (range.end, asset.framesAvailable());
 
     if (range.length() < frameSize)
@@ -122,12 +73,26 @@ std::vector<SamplePosition> SmartCut::findOnsets (const AudioAsset& asset, Sourc
         std::swap (prev, mag);
     }
 
-    // Normalise.
     const float peak = *std::max_element (novelty.begin(), novelty.end());
     if (peak <= 1e-9f)
-        return {};
+        return std::vector<float> (numFrames, 0.0f);
     for (auto& v : novelty)
         v /= peak;
+    return novelty;
+}
+
+std::vector<SamplePosition> SmartCut::findOnsets (const AudioAsset& asset, SourceRange range, const SmartCutSettings& s)
+{
+    constexpr int frameSize = 1024, hop = noveltyHop;
+    range.end = std::min (range.end, asset.framesAvailable());
+
+    if (range.length() < frameSize)
+        return {};
+
+    const auto novelty = SmartCut::novelty (asset, range);
+    const auto numFrames = novelty.size();
+    if (std::all_of (novelty.begin(), novelty.end(), [] (float v) { return v <= 0.0f; }))
+        return {};
 
     // Adaptive threshold: local median + offset (lower offset = more sensitive).
     const float sensitivity = std::clamp (s.sensitivity, 0.0f, 1.0f);

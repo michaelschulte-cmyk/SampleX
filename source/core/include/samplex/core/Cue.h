@@ -29,7 +29,11 @@ struct AssetId
 };
 
 /** Cue colour palette from docs/DESIGN_SYSTEM.md (cue families). */
-inline constexpr std::uint32_t cuePalette[] = { 0xffd78148, 0xff8ca878, 0xff6d9d9f, 0xffc2775d, 0xffd9b45a, 0xff9a86b8 };
+/** 16 slice colours in families (orange, green, teal, red, yellow, blue, violet, pink, grey),
+    taken from Michael's design reference. Cue n gets colour (n - 1) % 16. */
+inline constexpr std::uint32_t cuePalette[] = {
+    0xffe09a3e, 0xffa9b85a, 0xff7db27a, 0xff62a8b0, 0xffd9654f, 0xffd9784a, 0xffd8b44a, 0xffd4a63e,
+    0xff4f87b8, 0xff5a7fc0, 0xff7c72c0, 0xff9a6fb8, 0xffc064a6, 0xffd26c8e, 0xff8e9aa0, 0xffe3a240 };
 
 /** How a cue reacts to note-on / note-off. */
 enum class PlayMode : std::uint8_t
