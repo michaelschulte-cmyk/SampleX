@@ -23,7 +23,7 @@ Referenzprodukten und historischen Samplern, Lizenzlage, Doku-Gerüst.
 - **Gate**: 10-Minuten-Song lädt ohne GUI-/Audio-Hänger; Abspielbar, sobald Daten da;
   Tests für Formate, Abtastraten, kaputte Dateien.
 
-## Phase 4 – Cue-Datenmodell, Undo, State
+## Phase 4 – Cue-Datenmodell, Undo, State ✅ (2026-12-12; eingebettetes Audio offen)
 - Cue mit stabiler ID, Quellkoordinaten int64, Überlappung, Lock, Gruppen.
 - Undo/Redo, versionierte Serialisierung, Missing-File-Recovery.
 - **Gate**: Projekt-Recall-Tests, Fuzz-Tests für Zustandsdaten.

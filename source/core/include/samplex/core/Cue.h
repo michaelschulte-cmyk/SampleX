@@ -19,7 +19,7 @@ struct CueId
     friend constexpr bool operator== (CueId, CueId) = default;
 };
 
-/** Identifier of an immutable source audio asset. */
+/** Identifier of an immutable source audio asset (session-local). */
 struct AssetId
 {
     std::uint64_t value = 0;
@@ -27,6 +27,9 @@ struct AssetId
     [[nodiscard]] constexpr bool isValid() const noexcept { return value != 0; }
     friend constexpr bool operator== (AssetId, AssetId) = default;
 };
+
+/** Cue colour palette from docs/DESIGN_SYSTEM.md (cue families). */
+inline constexpr std::uint32_t cuePalette[] = { 0xffd78148, 0xff8ca878, 0xff6d9d9f, 0xffc2775d, 0xffd9b45a, 0xff9a86b8 };
 
 /** A cue is an independent playable region of a source asset.
     It is not a marker between two slices: cues may overlap, share start positions
@@ -37,18 +40,27 @@ struct Cue
     AssetId source;
     SourceRange range;
     std::string name;
-    std::uint32_t colourArgb = 0xffd78148; // cue.orange from the design system
+    std::uint32_t colourArgb = cuePalette[0];
     bool locked = false;
+
+    friend bool operator== (const Cue&, const Cue&) = default;
 };
 
 /** Owns the cues of one instrument. Message-thread only; the audio thread receives
-    immutable snapshots (introduced in Phase 4/5). */
+    immutable snapshots (Phase 5). The collection is a value type so that undo can
+    store and restore complete snapshots. */
 class CueCollection
 {
 public:
-    /** Creates a cue. Returns nothing if the range is invalid for the given source length. */
+    static constexpr std::size_t maxCues = 4096; // resource limit for untrusted state
+
+    /** Creates a cue. Returns nothing if the range is invalid or the limit is reached. */
     std::optional<CueId> addCue (AssetId source, SamplePosition start, SamplePosition end,
                                  SamplePosition sourceLength, std::string name = {});
+
+    /** Inserts a cue read from saved state, keeping its id. Rejects duplicates and invalid
+        ids; clamps the range to the source. Returns false if the cue was rejected. */
+    bool restoreCue (Cue cue, SamplePosition sourceLength);
 
     bool removeCue (CueId id);
 
@@ -57,13 +69,23 @@ public:
     bool setRange (CueId id, SamplePosition start, SamplePosition end, SamplePosition sourceLength);
 
     bool setLocked (CueId id, bool locked);
+    bool setName (CueId id, std::string name);
+    bool setColour (CueId id, std::uint32_t argb);
+
+    /** Re-points all cues to a new asset id (e.g. after relinking a missing file). */
+    void reassignSource (AssetId from, AssetId to);
+
+    void clear();
 
     [[nodiscard]] const Cue* find (CueId id) const noexcept;
     [[nodiscard]] const std::vector<Cue>& cues() const noexcept { return cueList; }
     [[nodiscard]] std::size_t size() const noexcept { return cueList.size(); }
+    [[nodiscard]] std::uint64_t peekNextId() const noexcept { return nextId; }
 
     /** All cues whose range contains the given source position (overlaps allowed). */
     [[nodiscard]] std::vector<CueId> cuesAt (SamplePosition pos) const;
+
+    friend bool operator== (const CueCollection&, const CueCollection&) = default;
 
 private:
     Cue* findMutable (CueId id) noexcept;

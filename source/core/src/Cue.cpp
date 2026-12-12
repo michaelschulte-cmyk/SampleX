@@ -1,6 +1,7 @@
 #include "samplex/core/Cue.h"
 
 #include <algorithm>
+#include <iterator>
 #include <utility>
 
 namespace samplex::core
@@ -9,7 +10,7 @@ namespace samplex::core
 std::optional<CueId> CueCollection::addCue (AssetId source, SamplePosition start, SamplePosition end,
                                             SamplePosition sourceLength, std::string name)
 {
-    if (! source.isValid())
+    if (! source.isValid() || cueList.size() >= maxCues)
         return std::nullopt;
 
     const auto range = makeValidRange (start, end, sourceLength);
@@ -22,8 +23,30 @@ std::optional<CueId> CueCollection::addCue (AssetId source, SamplePosition start
     cue.source = source;
     cue.range = *range;
     cue.name = std::move (name);
+    cue.colourArgb = cuePalette[(cue.id.value - 1) % std::size (cuePalette)];
     cueList.push_back (std::move (cue));
     return cueList.back().id;
+}
+
+bool CueCollection::restoreCue (Cue cue, SamplePosition sourceLength)
+{
+    if (! cue.id.isValid() || cueList.size() >= maxCues || find (cue.id) != nullptr)
+        return false;
+
+    const auto range = makeValidRange (cue.range.start, cue.range.end, sourceLength);
+
+    if (! range)
+        return false;
+
+    cue.range = *range;
+    cue.colourArgb |= 0xff000000u;
+
+    if (cue.name.size() > 256)
+        cue.name.resize (256);
+
+    nextId = std::max (nextId, cue.id.value + 1);
+    cueList.push_back (std::move (cue));
+    return true;
 }
 
 bool CueCollection::removeCue (CueId id)
@@ -62,6 +85,43 @@ bool CueCollection::setLocked (CueId id, bool locked)
 
     cue->locked = locked;
     return true;
+}
+
+bool CueCollection::setName (CueId id, std::string name)
+{
+    auto* cue = findMutable (id);
+
+    if (cue == nullptr || cue->locked)
+        return false;
+
+    if (name.size() > 256)
+        name.resize (256);
+
+    cue->name = std::move (name);
+    return true;
+}
+
+bool CueCollection::setColour (CueId id, std::uint32_t argb)
+{
+    auto* cue = findMutable (id);
+
+    if (cue == nullptr)
+        return false;
+
+    cue->colourArgb = argb | 0xff000000u;
+    return true;
+}
+
+void CueCollection::reassignSource (AssetId from, AssetId to)
+{
+    for (auto& c : cueList)
+        if (c.source == from)
+            c.source = to;
+}
+
+void CueCollection::clear()
+{
+    cueList.clear(); // ids are never reused, so nextId is kept
 }
 
 const Cue* CueCollection::find (CueId id) const noexcept

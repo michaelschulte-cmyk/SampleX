@@ -25,6 +25,8 @@ target_sources(SampleX PRIVATE
     PluginProcessor.cpp
     PluginEditor.cpp
     AssetLoader.cpp
+    SourceManager.cpp
+    StateSerializer.cpp
     WaveformView.cpp)
 
 target_compile_definitions(SampleX PUBLIC
@@ -39,6 +41,7 @@ target_link_libraries(SampleX
         juce::juce_audio_utils
         juce::juce_audio_formats
         juce::juce_dsp
+        juce::juce_data_structures
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags

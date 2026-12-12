@@ -15,13 +15,43 @@ void WaveformView::resized()
     auto b = getLocalBounds();
     overviewArea = b.removeFromBottom (28);
     b.removeFromBottom (6);
+    laneArea = b.removeFromTop (laneHeight * maxLanes);
+    b.removeFromTop (4);
     mainArea = b;
+}
+
+std::vector<int> WaveformView::assignLanes (const std::vector<const core::Cue*>& sorted)
+{
+    std::vector<int> lanes (sorted.size(), 0);
+    std::vector<core::SamplePosition> laneEnd;
+
+    for (size_t i = 0; i < sorted.size(); ++i)
+    {
+        int lane = -1;
+
+        for (size_t l = 0; l < laneEnd.size(); ++l)
+            if (laneEnd[l] <= sorted[i]->range.start)
+            {
+                lane = static_cast<int> (l);
+                break;
+            }
+
+        if (lane < 0)
+        {
+            lane = static_cast<int> (laneEnd.size());
+            laneEnd.push_back (0);
+        }
+
+        laneEnd[static_cast<size_t> (lane)] = sorted[i]->range.end;
+        lanes[i] = lane;
+    }
+
+    return lanes;
 }
 
 void WaveformView::timerCallback()
 {
-    // Repaint when the waveform data changes (loading) or when voices are playing (cursors).
-    const auto rev = processor.getWaveformRevision();
+    const auto rev = processor.getRevision();
     bool playing = false;
 
     for (int i = 0; i < core::PreviewSampler::maxVoices; ++i)
@@ -34,14 +64,19 @@ void WaveformView::timerCallback()
     }
 }
 
+core::SamplePosition WaveformView::sourceLength() const
+{
+    const auto* slot = processor.getActiveSlot();
+    return slot != nullptr && slot->asset != nullptr ? slot->asset->lengthInFrames() : 0;
+}
+
 void WaveformView::clampView()
 {
-    const auto asset = processor.getCurrentAsset();
+    const auto len = sourceLength();
 
-    if (asset == nullptr)
+    if (len <= 0)
         return;
 
-    const auto len = asset->lengthInFrames();
     const auto minLength = juce::jmax<core::SamplePosition> (8, mainArea.getWidth() / 16); // ~16 px per sample at max zoom
 
     if (viewLength <= 0 || viewLength > len)
@@ -69,42 +104,70 @@ void WaveformView::paint (juce::Graphics& g)
     g.setColour (theme::displayLcd);
     g.fillRoundedRectangle (mainArea.toFloat(), 6.0f);
     g.fillRoundedRectangle (overviewArea.toFloat(), 4.0f);
+    g.setColour (theme::displayLcd.withAlpha (0.12f));
+    g.fillRoundedRectangle (laneArea.toFloat(), 4.0f);
 
-    const auto asset = processor.getCurrentAsset();
-    const auto* cache = processor.getPeakCache();
-    auto status = processor.getLoader().getStatus();
+    const auto* slot = processor.getActiveSlot();
+    cueBars.clear();
 
-    if (asset == nullptr || cache == nullptr)
+    if (slot == nullptr || slot->asset == nullptr || slot->peaks == nullptr)
     {
         g.setColour (theme::textOnDark);
         g.setFont (juce::FontOptions (16.0f));
-        const auto msg = status == AssetLoader::Status::failed ? processor.getLoader().getError()
-                       : status == AssetLoader::Status::loading ? juce::String ("Opening file...")
-                                                                : juce::String ("Drop an audio file here or click Load");
+        const auto msg = slot == nullptr ? juce::String ("Drop an audio file here or click Load")
+                       : slot->message.isNotEmpty() ? slot->message
+                                                    : juce::String ("Opening file...");
         g.drawFittedText (msg, mainArea.reduced (20), juce::Justification::centred, 3);
     }
     else
     {
-        if (asset->id().value != lastAssetId)
+        const auto& asset = *slot->asset;
+
+        if (slot->ref.id.value != lastSource)
         {
-            lastAssetId = asset->id().value;
+            lastSource = slot->ref.id.value;
             viewStart = 0;
             viewLength = 0;
+            selection.reset();
         }
 
         clampView();
         const core::SourceRange range { viewStart, viewStart + viewLength };
-        const int numCh = asset->numChannels();
+
+        // Selected cue and current selection as translucent regions behind the waveform.
+        if (const auto* cue = processor.getCues().find (processor.getSelectedCue()))
+        {
+            const auto x0 = juce::jmax (static_cast<float> (mainArea.getX()), positionToX (static_cast<double> (cue->range.start)));
+            const auto x1 = juce::jmin (static_cast<float> (mainArea.getRight()), positionToX (static_cast<double> (cue->range.end)));
+
+            if (x1 > x0)
+            {
+                g.setColour (juce::Colour (cue->colourArgb).withAlpha (0.18f));
+                g.fillRect (x0, static_cast<float> (mainArea.getY()), x1 - x0, static_cast<float> (mainArea.getHeight()));
+            }
+        }
+
+        if (selection)
+        {
+            const auto x0 = juce::jmax (static_cast<float> (mainArea.getX()), positionToX (static_cast<double> (selection->start)));
+            const auto x1 = juce::jmin (static_cast<float> (mainArea.getRight()), positionToX (static_cast<double> (selection->end)));
+            g.setColour (theme::ledAmber.withAlpha (0.16f));
+            g.fillRect (x0, static_cast<float> (mainArea.getY()), juce::jmax (1.0f, x1 - x0), static_cast<float> (mainArea.getHeight()));
+        }
+
+        const int numCh = asset.numChannels();
         auto area = mainArea.reduced (0, 6);
-        const int laneHeight = area.getHeight() / juce::jmax (1, numCh);
+        const int chHeight = area.getHeight() / juce::jmax (1, numCh);
 
         for (int ch = 0; ch < numCh; ++ch)
         {
-            auto lane = area.removeFromTop (laneHeight);
+            auto lane = area.removeFromTop (chHeight);
             g.setColour (theme::textOnDark.withAlpha (0.08f));
             g.drawHorizontalLine (lane.getCentreY(), static_cast<float> (lane.getX()), static_cast<float> (lane.getRight()));
-            drawChannel (g, lane, ch, range, theme::cueOrange);
+            drawChannel (g, lane, ch, range, theme::textOnDark.withAlpha (0.85f));
         }
+
+        drawCues (g);
 
         // Playback cursors (one per sounding voice).
         g.setColour (theme::ledAmber);
@@ -119,18 +182,19 @@ void WaveformView::paint (juce::Graphics& g)
 
         drawOverview (g, overviewArea);
 
-        if (! asset->isComplete())
+        g.setFont (juce::FontOptions (13.0f));
+
+        if (! asset.isComplete())
         {
-            const auto pct = 100.0 * static_cast<double> (asset->framesAvailable()) / static_cast<double> (asset->lengthInFrames());
+            const auto pct = 100.0 * static_cast<double> (asset.framesAvailable()) / static_cast<double> (asset.lengthInFrames());
             g.setColour (theme::textOnDark);
-            g.setFont (juce::FontOptions (13.0f));
             g.drawText ("Loading " + juce::String (pct, 0) + " %", mainArea.reduced (10, 6), juce::Justification::topRight);
         }
 
-        if (status == AssetLoader::Status::failed)
+        if (slot->message.isNotEmpty())
         {
             g.setColour (theme::cueRust);
-            g.drawText (processor.getLoader().getError(), mainArea.reduced (10, 6), juce::Justification::bottomLeft);
+            g.drawFittedText (slot->message, mainArea.reduced (10, 6), juce::Justification::bottomLeft, 2);
         }
     }
 
@@ -141,10 +205,67 @@ void WaveformView::paint (juce::Graphics& g)
     }
 }
 
+void WaveformView::drawCues (juce::Graphics& g)
+{
+    std::vector<const core::Cue*> visible;
+
+    for (const auto& c : processor.getCues().cues())
+        if (c.source == processor.getActiveSourceId())
+            visible.push_back (&c);
+
+    std::sort (visible.begin(), visible.end(), [] (const core::Cue* a, const core::Cue* b)
+    {
+        return a->range.start != b->range.start ? a->range.start < b->range.start : a->id.value < b->id.value;
+    });
+
+    const auto lanes = assignLanes (visible);
+    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+
+    for (size_t i = 0; i < visible.size(); ++i)
+    {
+        const auto& c = *visible[i];
+        const int lane = juce::jmin (lanes[i], maxLanes - 1); // deeper overlaps share the last lane
+        auto x0 = positionToX (static_cast<double> (c.range.start));
+        auto x1 = positionToX (static_cast<double> (c.range.end));
+
+        if (x1 < static_cast<float> (mainArea.getX()) || x0 > static_cast<float> (mainArea.getRight()))
+            continue;
+
+        x0 = juce::jmax (x0, static_cast<float> (mainArea.getX()));
+        x1 = juce::jmin (x1, static_cast<float> (mainArea.getRight()));
+
+        const juce::Rectangle<float> bar (x0, static_cast<float> (laneArea.getY() + lane * laneHeight + 1),
+                                          juce::jmax (3.0f, x1 - x0), static_cast<float> (laneHeight - 2));
+        const auto colour = juce::Colour (c.colourArgb);
+        const bool selected = c.id == processor.getSelectedCue();
+
+        g.setColour (colour.withAlpha (selected ? 1.0f : 0.8f));
+        g.fillRoundedRectangle (bar, 3.0f);
+
+        if (selected)
+        {
+            g.setColour (theme::ledAmber);
+            g.drawRoundedRectangle (bar, 3.0f, 1.5f);
+        }
+
+        // Cue number (not only colour) keeps cues distinguishable for colour-blind users.
+        const auto label = juce::String (c.id.value) + (c.locked ? " L" : "") + (c.name.empty() ? "" : "  " + juce::String (c.name));
+        g.setColour (theme::displayLcd);
+        g.drawText (label, bar.reduced (4.0f, 0.0f), juce::Justification::centredLeft, true);
+
+        // Start/end markers through the waveform.
+        g.setColour (colour.withAlpha (0.55f));
+        g.drawVerticalLine (juce::roundToInt (positionToX (static_cast<double> (c.range.start))), static_cast<float> (mainArea.getY()), static_cast<float> (mainArea.getBottom()));
+
+        cueBars.push_back ({ c.id, bar });
+    }
+}
+
 void WaveformView::drawChannel (juce::Graphics& g, juce::Rectangle<int> lane, int channel, core::SourceRange range, juce::Colour colour)
 {
-    const auto asset = processor.getCurrentAsset();
-    const auto* cache = processor.getPeakCache();
+    const auto* slot = processor.getActiveSlot();
+    const auto& asset = *slot->asset;
+    const auto& cache = *slot->peaks;
     const int width = lane.getWidth();
     const float mid = static_cast<float> (lane.getCentreY());
     const float half = static_cast<float> (lane.getHeight()) * 0.5f - 1.0f;
@@ -152,10 +273,11 @@ void WaveformView::drawChannel (juce::Graphics& g, juce::Rectangle<int> lane, in
     if (range.length() <= width / 2)
     {
         // Sample level: draw the actual sample values as connected points.
-        const float* data = asset->channel (channel);
-        const auto end = juce::jmin (range.end, cache->framesCovered());
+        const float* data = asset.channel (channel);
+        const auto end = juce::jmin (range.end, cache.framesCovered());
         juce::Path path;
         bool started = false;
+        g.setColour (colour);
 
         for (auto i = range.start; i < end; ++i)
         {
@@ -165,7 +287,6 @@ void WaveformView::drawChannel (juce::Graphics& g, juce::Rectangle<int> lane, in
             if (! started) { path.startNewSubPath (x, y); started = true; }
             else            path.lineTo (x, y);
 
-            g.setColour (colour);
             g.fillEllipse (x - 2.0f, y - 2.0f, 4.0f, 4.0f);
         }
 
@@ -174,7 +295,7 @@ void WaveformView::drawChannel (juce::Graphics& g, juce::Rectangle<int> lane, in
         return;
     }
 
-    cache->query (channel, range, width, scratch);
+    cache.query (channel, range, width, scratch);
     g.setColour (colour);
 
     for (int x = 0; x < width; ++x)
@@ -188,10 +309,9 @@ void WaveformView::drawChannel (juce::Graphics& g, juce::Rectangle<int> lane, in
 
 void WaveformView::drawOverview (juce::Graphics& g, juce::Rectangle<int> area)
 {
-    const auto asset = processor.getCurrentAsset();
-    const auto* cache = processor.getPeakCache();
-    const auto len = asset->lengthInFrames();
-    cache->query (0, { 0, len }, area.getWidth(), scratch);
+    const auto* slot = processor.getActiveSlot();
+    const auto len = slot->asset->lengthInFrames();
+    slot->peaks->query (0, { 0, len }, area.getWidth(), scratch);
 
     const float mid = static_cast<float> (area.getCentreY());
     const float half = static_cast<float> (area.getHeight()) * 0.5f - 2.0f;
@@ -215,7 +335,7 @@ void WaveformView::drawOverview (juce::Graphics& g, juce::Rectangle<int> area)
 
 void WaveformView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    if (processor.getCurrentAsset() == nullptr)
+    if (sourceLength() <= 0)
         return;
 
     clampView();
@@ -241,32 +361,87 @@ void WaveformView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseW
 
 void WaveformView::mouseDown (const juce::MouseEvent& e)
 {
+    dragMode = DragMode::none;
+
+    if (sourceLength() <= 0)
+        return;
+
     dragStartView = viewStart;
 
     if (overviewArea.contains (e.getPosition()))
+    {
+        dragMode = DragMode::overview;
         mouseDrag (e);
+        return;
+    }
+
+    if (laneArea.contains (e.getPosition()))
+    {
+        for (const auto& bar : cueBars)
+            if (bar.bounds.contains (e.position))
+            {
+                processor.selectCue (bar.id);
+                return;
+            }
+
+        processor.selectCue ({});
+        return;
+    }
+
+    if (mainArea.contains (e.getPosition()))
+    {
+        if (e.mods.isShiftDown() || e.mods.isMiddleButtonDown())
+        {
+            dragMode = DragMode::scroll;
+        }
+        else
+        {
+            dragMode = DragMode::select;
+            dragAnchor = juce::jlimit<core::SamplePosition> (0, sourceLength(), xToPosition (static_cast<float> (e.x)));
+            selection.reset();
+            repaint();
+        }
+    }
 }
 
 void WaveformView::mouseDrag (const juce::MouseEvent& e)
 {
-    const auto asset = processor.getCurrentAsset();
+    const auto len = sourceLength();
 
-    if (asset == nullptr)
+    if (len <= 0)
         return;
 
-    if (overviewArea.contains (e.getMouseDownPosition()))
+    switch (dragMode)
     {
-        const auto frac = static_cast<double> (e.x - overviewArea.getX()) / static_cast<double> (juce::jmax (1, overviewArea.getWidth()));
-        viewStart = static_cast<core::SamplePosition> (frac * static_cast<double> (asset->lengthInFrames())) - viewLength / 2;
-    }
-    else
-    {
-        const auto framesPerPixel = static_cast<double> (viewLength) / static_cast<double> (juce::jmax (1, mainArea.getWidth()));
-        viewStart = dragStartView - static_cast<core::SamplePosition> (e.getDistanceFromDragStartX() * framesPerPixel);
+        case DragMode::overview:
+        {
+            const auto frac = static_cast<double> (e.x - overviewArea.getX()) / static_cast<double> (juce::jmax (1, overviewArea.getWidth()));
+            viewStart = static_cast<core::SamplePosition> (frac * static_cast<double> (len)) - viewLength / 2;
+            break;
+        }
+        case DragMode::scroll:
+        {
+            const auto framesPerPixel = static_cast<double> (viewLength) / static_cast<double> (juce::jmax (1, mainArea.getWidth()));
+            viewStart = dragStartView - static_cast<core::SamplePosition> (e.getDistanceFromDragStartX() * framesPerPixel);
+            break;
+        }
+        case DragMode::select:
+        {
+            const auto pos = juce::jlimit<core::SamplePosition> (0, len, xToPosition (static_cast<float> (e.x)));
+            selection = core::makeValidRange (dragAnchor, pos, len);
+            break;
+        }
+        case DragMode::none:
+            return;
     }
 
     clampView();
     repaint();
+}
+
+void WaveformView::mouseUp (const juce::MouseEvent&)
+{
+    dragMode = DragMode::none;
 }
 
 void WaveformView::mouseDoubleClick (const juce::MouseEvent&)
@@ -293,16 +468,14 @@ void WaveformView::filesDropped (const juce::StringArray& files, int, int)
 {
     dragHover = false;
 
-    // Phase 3 holds one source. Multi-file drops onto pads arrive with the pad grid (Phase 6).
+    // Each dropped file becomes a new source; the last one becomes active.
+    // Sequential pad assignment for multi-file drops arrives with the pad grid (Phase 6).
     for (const auto& f : files)
     {
         juce::File file (f);
 
         if (processor.getLoader().isSupportedFile (file))
-        {
             processor.loadFile (file);
-            break;
-        }
     }
 
     repaint();

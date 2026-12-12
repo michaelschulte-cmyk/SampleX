@@ -5,31 +5,78 @@
 namespace samplex
 {
 
+namespace
+{
+    void styleButton (juce::TextButton& b)
+    {
+        b.setColour (juce::TextButton::buttonColourId, theme::panelGraphite);
+        b.setColour (juce::TextButton::textColourOffId, theme::textOnDark);
+        b.setWantsKeyboardFocus (false);
+    }
+}
+
 SampleXEditor::SampleXEditor (SampleXProcessor& p)
     : AudioProcessorEditor (p), processor (p), waveform (p)
 {
     addAndMakeVisible (waveform);
-    addAndMakeVisible (loadButton);
-    loadButton.setColour (juce::TextButton::buttonColourId, theme::panelGraphite);
-    loadButton.setColour (juce::TextButton::textColourOffId, theme::textOnDark);
-    loadButton.onClick = [this] { openFileChooser(); };
 
+    for (auto* b : { &loadButton, &relinkButton, &addCueButton, &deleteButton, &lockButton, &undoButton, &redoButton })
+    {
+        styleButton (*b);
+        addAndMakeVisible (*b);
+    }
+
+    loadButton.onClick = [this] { openFileChooser (false); };
+    relinkButton.onClick = [this] { openFileChooser (true); };
+    addCueButton.onClick = [this] { addCueFromSelection(); };
+    deleteButton.onClick = [this] { processor.deleteCue (processor.getSelectedCue()); };
+    lockButton.onClick = [this] { processor.toggleCueLock (processor.getSelectedCue()); };
+    undoButton.onClick = [this] { processor.undo(); };
+    redoButton.onClick = [this] { processor.redo(); };
+
+    sourceBox.setTextWhenNothingSelected ("No source");
+    sourceBox.onChange = [this]
+    {
+        if (const auto id = sourceBox.getSelectedId(); id > 0)
+            processor.setActiveSource (core::AssetId { static_cast<std::uint64_t> (id) });
+    };
+    addAndMakeVisible (sourceBox);
+
+    setWantsKeyboardFocus (true);
     setResizable (true, true);
-    setResizeLimits (800, 450, 3840, 2160);
+    setResizeLimits (900, 500, 3840, 2160);
     setSize (1280, 720);
+    refreshControls();
     lastInfo = describeSource();
-    startTimerHz (10);
+    addCueButton.setEnabled (false);
+    startTimerHz (15);
 }
 
 void SampleXEditor::resized()
 {
     auto area = getLocalBounds().reduced (24);
-    headerArea = area.removeFromTop (64);
-    loadButton.setBounds (headerArea.withLeft (headerArea.getRight() - 110).withSizeKeepingCentre (110, 32));
-    area.removeFromTop (12);
-    infoArea = area.removeFromTop (22);
+    headerArea = area.removeFromTop (56);
+
+    auto headerRight = headerArea;
+    loadButton.setBounds (headerRight.removeFromRight (90).withSizeKeepingCentre (90, 30));
+    headerRight.removeFromRight (8);
+    sourceBox.setBounds (headerRight.removeFromRight (280).withSizeKeepingCentre (280, 30));
+
     area.removeFromTop (8);
-    waveform.setBounds (area.removeFromTop (juce::jmax (200, area.getHeight() * 2 / 3)));
+    auto toolbar = area.removeFromTop (32);
+
+    for (auto* b : { &addCueButton, &deleteButton, &lockButton, &undoButton, &redoButton })
+    {
+        b->setBounds (toolbar.removeFromLeft (90).reduced (0, 1));
+        toolbar.removeFromLeft (6);
+    }
+
+    relinkButton.setBounds (toolbar.removeFromRight (100).reduced (0, 1));
+
+    area.removeFromTop (8);
+    infoArea = area.removeFromTop (20);
+    area.removeFromTop (6);
+    waveform.setBounds (area.removeFromTop (juce::jmax (260, area.getHeight() * 3 / 4)));
 }
 
 void SampleXEditor::paint (juce::Graphics& g)
@@ -50,8 +97,45 @@ void SampleXEditor::paint (juce::Graphics& g)
     g.drawText (lastInfo, infoArea, juce::Justification::centredLeft);
 }
 
+bool SampleXEditor::keyPressed (const juce::KeyPress& key)
+{
+    const auto cmd = key.getModifiers().isCommandDown();
+    const auto shift = key.getModifiers().isShiftDown();
+    const auto ch = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+
+    if (cmd && (key.getKeyCode() == 'Z' || ch == 'z'))
+        return shift ? processor.redo() : processor.undo();
+
+    if (cmd && (key.getKeyCode() == 'Y' || ch == 'y'))
+        return processor.redo();
+
+    if (! cmd && (ch == 'c' || key == juce::KeyPress::returnKey))
+    {
+        addCueFromSelection();
+        return true;
+    }
+
+    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+        return processor.deleteCue (processor.getSelectedCue());
+
+    if (! cmd && ch == 'l')
+        return processor.toggleCueLock (processor.getSelectedCue());
+
+    return false;
+}
+
+void SampleXEditor::addCueFromSelection()
+{
+    if (const auto sel = waveform.getSelection())
+        if (processor.addCue (*sel))
+            waveform.clearSelection();
+}
+
 void SampleXEditor::timerCallback()
 {
+    if (processor.getRevision() != lastRevision)
+        refreshControls();
+
     const auto info = describeSource();
 
     if (info != lastInfo)
@@ -59,33 +143,83 @@ void SampleXEditor::timerCallback()
         lastInfo = info;
         repaint (infoArea);
     }
+
+    addCueButton.setEnabled (waveform.getSelection().has_value());
+}
+
+void SampleXEditor::refreshControls()
+{
+    lastRevision = processor.getRevision();
+
+    // Source selector.
+    sourceBox.clear (juce::dontSendNotification);
+
+    for (const auto& slot : processor.getSources().slots())
+    {
+        auto name = juce::File (slot->ref.path).getFileName();
+
+        if (slot->status == SourceManager::Status::missing || slot->status == SourceManager::Status::failed)
+            name << "  (missing)";
+
+        sourceBox.addItem (name, static_cast<int> (slot->ref.id.value));
+    }
+
+    sourceBox.setSelectedId (static_cast<int> (processor.getActiveSourceId().value), juce::dontSendNotification);
+
+    const auto* slot = processor.getActiveSlot();
+    relinkButton.setVisible (slot != nullptr
+                             && (slot->status == SourceManager::Status::missing || slot->status == SourceManager::Status::failed));
+
+    const auto* cue = processor.getCues().find (processor.getSelectedCue());
+    deleteButton.setEnabled (cue != nullptr && ! cue->locked);
+    lockButton.setEnabled (cue != nullptr);
+    lockButton.setButtonText (cue != nullptr && cue->locked ? "Unlock" : "Lock");
+    undoButton.setEnabled (processor.canUndo());
+    redoButton.setEnabled (processor.canRedo());
 }
 
 juce::String SampleXEditor::describeSource() const
 {
-    const auto asset = processor.getCurrentAsset();
+    const auto* slot = processor.getActiveSlot();
 
-    if (asset == nullptr)
-        return processor.getSourcePath().isNotEmpty() ? juce::File (processor.getSourcePath()).getFileName() : juce::String();
+    if (slot == nullptr)
+        return {};
 
-    const double seconds = static_cast<double> (asset->lengthInFrames()) / asset->sampleRate();
-    return juce::File (asset->sourcePath()).getFileName()
-         + "   |   " + juce::String (asset->sampleRate() / 1000.0, 1) + " kHz"
-         + "   |   " + (asset->numChannels() == 1 ? "Mono" : "Stereo")
-         + "   |   " + juce::String (seconds, 2) + " s"
-         + "   |   " + juce::String (asset->lengthInFrames()) + " samples"
-         + "   |   Play any MIDI note";
+    if (slot->asset == nullptr)
+        return juce::File (slot->ref.path).getFileName();
+
+    const auto& asset = *slot->asset;
+    const double seconds = static_cast<double> (asset.lengthInFrames()) / asset.sampleRate();
+    juce::String info = juce::File (asset.sourcePath()).getFileName()
+                      + "   |   " + juce::String (asset.sampleRate() / 1000.0, 1) + " kHz"
+                      + "   |   " + (asset.numChannels() == 1 ? "Mono" : "Stereo")
+                      + "   |   " + juce::String (seconds, 2) + " s";
+
+    if (const auto* cue = processor.getCues().find (processor.getSelectedCue()))
+        info << "   |   Cue " << juce::String (cue->id.value) << ": " << juce::String (cue->range.start)
+             << " - " << juce::String (cue->range.end) << " samples"
+             << " (" << juce::String (static_cast<double> (cue->range.length()) / asset.sampleRate() * 1000.0, 1) << " ms)";
+    else
+        info << "   |   Drag to select, then Add Cue. Any MIDI note previews the file.";
+
+    return info;
 }
 
-void SampleXEditor::openFileChooser()
+void SampleXEditor::openFileChooser (bool relink)
 {
-    chooser = std::make_unique<juce::FileChooser> ("Load audio", juce::File(), processor.getLoader().getSupportedWildcard());
+    chooser = std::make_unique<juce::FileChooser> (relink ? "Find the missing audio file" : "Load audio",
+                                                   juce::File(), processor.getLoader().getSupportedWildcard());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& fc)
+                          [this, relink] (const juce::FileChooser& fc)
                           {
                               const auto file = fc.getResult();
 
-                              if (file.existsAsFile())
+                              if (! file.existsAsFile())
+                                  return;
+
+                              if (relink)
+                                  processor.relinkActiveSource (file);
+                              else
                                   processor.loadFile (file);
                           });
 }

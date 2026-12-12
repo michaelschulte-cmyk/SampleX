@@ -5,6 +5,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "../../source/plugin/PluginProcessor.h"
+#include "../../source/plugin/WaveformView.h"
 
 #include <cmath>
 #include <thread>
@@ -59,13 +60,13 @@ namespace
         while (juce::Time::getMillisecondCounter() < deadline)
         {
             p.pollBackgroundWork();
-            auto a = p.getCurrentAsset();
+            const auto* slot = p.getActiveSlot();
 
-            if (p.getLoader().getStatus() == AssetLoader::Status::failed)
+            if (slot == nullptr || slot->status == SourceManager::Status::failed || slot->status == SourceManager::Status::missing)
                 return nullptr;
 
-            if (a != nullptr && a->isComplete() && p.getPeakCache()->framesCovered() == a->lengthInFrames())
-                return a;
+            if (slot->status == SourceManager::Status::ready && slot->peaks->framesCovered() == slot->asset->lengthInFrames())
+                return slot->asset;
 
             std::this_thread::sleep_for (std::chrono::milliseconds (5));
         }
@@ -78,7 +79,8 @@ namespace
         for (int i = 0; i < 2000; ++i)
         {
             p.pollBackgroundWork();
-            if (p.getLoader().getStatus() == AssetLoader::Status::failed)
+            const auto* slot = p.getActiveSlot();
+            if (slot != nullptr && (slot->status == SourceManager::Status::failed || slot->status == SourceManager::Status::missing))
                 return true;
             std::this_thread::sleep_for (std::chrono::milliseconds (5));
         }
@@ -111,7 +113,7 @@ TEST_CASE ("loads WAV, AIFF and FLAC losslessly", "[plugin][import]")
         auto a = waitForAsset (p);
         REQUIRE (a != nullptr);
         CHECK (a->lengthInFrames() == testFrames);
-        CHECK (a->sampleRate() == testRate);
+        CHECK (juce::approximatelyEqual (a->sampleRate(), testRate));
         checkDecodedSignal (*a, file.hasFileExtension ("aiff") ? 1e-4 : 1e-6);
     }
 }
@@ -158,14 +160,15 @@ TEST_CASE ("missing and damaged files fail safely and keep the path", "[plugin][
     missing.deleteFile();
     p.loadFile (missing);
     REQUIRE (waitForFailure (p));
-    CHECK (p.getLoader().getError().contains ("not found"));
-    CHECK (p.getCurrentAsset() == nullptr);
+    CHECK (p.getActiveSlot()->message.contains ("not found"));
+    CHECK (p.getActiveSlot()->asset == nullptr);
 
     juce::MemoryBlock state;
     p.getStateInformation (state);
     SampleXProcessor restored;
     restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
-    CHECK (restored.getSourcePath() == missing.getFullPathName());
+    REQUIRE (restored.getActiveSlot() != nullptr);
+    CHECK (restored.getActiveSlot()->ref.path == missing.getFullPathName());
 
     auto garbage = tempDir().getChildFile ("garbage.wav");
     juce::Random rng (1);
@@ -197,7 +200,7 @@ TEST_CASE ("a MIDI note plays the loaded sample sample-accurately", "[plugin][pl
     p.processBlock (buffer, midi);
 
     for (int i = 0; i < 100; ++i)
-        REQUIRE (buffer.getSample (0, i) == 0.0f); // silent before the note
+        REQUIRE (std::abs (buffer.getSample (0, i)) <= 0.0f); // exactly silent before the note
 
     // After the 2 ms attack the output equals the source, offset by the event position.
     for (int i = 100 + 97; i < 512; ++i)
@@ -215,6 +218,12 @@ TEST_CASE ("editor renders the real waveform", "[plugin][gui]")
     SampleXProcessor p;
     p.loadFile (file);
     REQUIRE (waitForAsset (p) != nullptr);
+    p.addCue ({ 4800, 30000 });
+    p.addCue ({ 4800, 12000 });
+    const auto sel = p.addCue ({ 20000, 60000 });
+    p.addCue ({ 62000, 90000 });
+    p.toggleCueLock (*sel);
+    p.selectCue (*sel);
 
     std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
     editor->setSize (1280, 720);
@@ -228,4 +237,229 @@ TEST_CASE ("editor renders the real waveform", "[plugin][gui]")
         juce::FileOutputStream stream (out);
         juce::PNGImageFormat().writeImageToStream (image, stream);
     }
+}
+
+//==============================================================================
+namespace
+{
+    juce::MemoryBlock saveState (SampleXProcessor& p)
+    {
+        juce::MemoryBlock b;
+        p.getStateInformation (b);
+        return b;
+    }
+}
+
+TEST_CASE ("cues, sources and ids survive a project save and reload", "[plugin][state]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::WavAudioFormat wav;
+    auto fileA = writeTestFile (wav, "recallA.wav", 24);
+    auto fileB = writeTestFile (wav, "recallB.wav", 16);
+
+    SampleXProcessor p;
+    p.loadFile (fileA);
+    REQUIRE (waitForAsset (p) != nullptr);
+    const auto sourceA = p.getActiveSourceId();
+    const auto c1 = p.addCue ({ 1000, 5000 });
+    const auto c2 = p.addCue ({ 1000, 2000 });  // same start, different end
+    const auto c3 = p.addCue ({ 3000, 9000 });  // overlaps c1
+    REQUIRE ((c1 && c2 && c3));
+    REQUIRE (p.toggleCueLock (*c2));
+
+    p.loadFile (fileB);                          // second source; cues of A must stay
+    REQUIRE (waitForAsset (p) != nullptr);
+    const auto c4 = p.addCue ({ 0, 48000 });
+    REQUIRE (c4);
+    CHECK (p.getCues().size() == 4);
+
+    const auto state = saveState (p);
+    SampleXProcessor r;
+    r.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    REQUIRE (waitForAsset (r) != nullptr);
+
+    CHECK (r.getCues() == p.getCues());
+    CHECK (r.getActiveSourceId() == p.getActiveSourceId());
+    CHECK (r.getSources().slots().size() == 2);
+    CHECK (r.getCues().find (*c2)->locked);
+    CHECK (r.getCues().find (*c1)->source == sourceA);
+
+    // Ids keep counting after reload; nothing is reused.
+    const auto c5 = r.addCue ({ 10, 20 });
+    REQUIRE (c5);
+    CHECK (c5->value > c4->value);
+
+    // Saving again produces the same state (stable serialisation).
+    SampleXProcessor r2;
+    r2.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    CHECK (saveState (r2) == state);
+}
+
+TEST_CASE ("undo and redo through the processor", "[plugin][undo]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::WavAudioFormat wav;
+    SampleXProcessor p;
+    p.loadFile (writeTestFile (wav, "undo.wav", 24));
+    REQUIRE (waitForAsset (p) != nullptr);
+
+    const auto a = p.addCue ({ 0, 1000 });
+    REQUIRE (a);
+    CHECK (p.deleteCue (*a));
+    CHECK (p.getCues().size() == 0);
+    CHECK (p.undo());
+    CHECK (p.getCues().find (*a) != nullptr);
+    CHECK (p.undo());
+    CHECK (p.getCues().size() == 0);
+    CHECK_FALSE (p.undo());
+    CHECK (p.redo());
+    CHECK (p.redo());
+    CHECK (p.getCues().size() == 0);
+
+    // Locked cues cannot be deleted.
+    const auto b = p.addCue ({ 0, 1000 });
+    p.toggleCueLock (*b);
+    CHECK_FALSE (p.deleteCue (*b));
+}
+
+TEST_CASE ("a missing file can be relinked and its cues stay", "[plugin][state]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::WavAudioFormat wav;
+    auto original = writeTestFile (wav, "moved.wav", 24);
+
+    SampleXProcessor p;
+    p.loadFile (original);
+    REQUIRE (waitForAsset (p) != nullptr);
+    const auto cue = p.addCue ({ 100, 200 });
+    const auto state = saveState (p);
+
+    auto moved = tempDir().getChildFile ("moved_elsewhere.wav");
+    moved.deleteFile();
+    REQUIRE (original.moveFileTo (moved));
+
+    SampleXProcessor r;
+    r.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    r.pollBackgroundWork();
+    REQUIRE (r.getActiveSlot()->status == SourceManager::Status::missing);
+    CHECK (r.getCues().find (*cue) != nullptr);          // cue kept while the file is missing
+    CHECK (saveState (r) == state);                        // saving does not lose anything
+
+    r.relinkActiveSource (moved);
+    REQUIRE (waitForAsset (r) != nullptr);
+    CHECK (r.getActiveSlot()->message.isEmpty());         // same audio: no warning
+    CHECK (r.getCues().find (*cue)->range == core::SourceRange { 100, 200 });
+
+    // Relinking to different audio (here: mono, shorter) warns.
+    auto different = tempDir().getChildFile ("different.wav");
+    different.deleteFile();
+    {
+        juce::AudioBuffer<float> mono (1, 1000);
+        mono.clear();
+        std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (different);
+        auto w = wav.createWriterFor (os, juce::AudioFormatWriterOptions{}.withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16));
+        REQUIRE (w != nullptr);
+        w->writeFromAudioSampleBuffer (mono, 0, 1000);
+    }
+    SampleXProcessor r2;
+    r2.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    r2.relinkActiveSource (different);
+    waitForAsset (r2);
+    CHECK (r2.getActiveSlot()->message.contains ("differs"));
+}
+
+TEST_CASE ("old state versions are migrated", "[plugin][state]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::ValueTree v2 ("SampleXState");
+    v2.setProperty ("version", 2, nullptr);
+    v2.setProperty ("sourcePath", "/nonexistent/old.wav", nullptr);
+    juce::MemoryBlock block;
+    juce::MemoryOutputStream out (block, false);
+    v2.writeToStream (out);
+    out.flush();
+
+    SampleXProcessor p;
+    p.setStateInformation (block.getData(), static_cast<int> (block.getSize()));
+    REQUIRE (p.getActiveSlot() != nullptr);
+    CHECK (p.getActiveSlot()->ref.path == "/nonexistent/old.wav");
+    CHECK (p.getCues().size() == 0);
+}
+
+TEST_CASE ("state parser survives fuzzed input", "[plugin][state][fuzz]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::Random rng (12345);
+
+    // 1) random bytes
+    for (int i = 0; i < 200; ++i)
+    {
+        juce::MemoryBlock junk (static_cast<size_t> (rng.nextInt (4096) + 1));
+        rng.fillBitsRandomly (junk.getData(), junk.getSize());
+        CHECK_NOTHROW (StateSerializer::fromBinary (junk.getData(), junk.getSize()));
+    }
+
+    // 2) structurally valid trees with hostile values
+    for (int i = 0; i < 300; ++i)
+    {
+        juce::ValueTree root ("SampleXState");
+        root.setProperty ("version", rng.nextBool() ? 3 : rng.nextInt(), nullptr);
+        root.setProperty ("activeSource", rng.nextInt64(), nullptr);
+        juce::ValueTree sources ("Sources"), cues ("Cues");
+
+        for (int s = 0; s < rng.nextInt (5); ++s)
+        {
+            juce::ValueTree t ("Source");
+            t.setProperty ("id", rng.nextInt (4) - 1, nullptr);
+            t.setProperty ("path", rng.nextBool() ? juce::var ("/x.wav") : juce::var (rng.nextDouble()), nullptr);
+            t.setProperty ("frames", rng.nextInt64(), nullptr);
+            t.setProperty ("sampleRate", rng.nextDouble() * 1e7 - 1e6, nullptr);
+            t.setProperty ("channels", rng.nextInt(), nullptr);
+            sources.appendChild (t, nullptr);
+        }
+
+        for (int c = 0; c < rng.nextInt (20); ++c)
+        {
+            juce::ValueTree t (rng.nextInt (10) == 0 ? "Bogus" : "Cue");
+            t.setProperty ("id", rng.nextInt (8) - 2, nullptr);
+            t.setProperty ("source", rng.nextInt (4) - 1, nullptr);
+            t.setProperty ("start", rng.nextInt64(), nullptr);
+            t.setProperty ("end", rng.nextBool() ? juce::var (rng.nextInt64()) : juce::var ("text"), nullptr);
+            t.setProperty ("name", juce::String::repeatedString ("x", rng.nextInt (1000)), nullptr);
+            t.setProperty ("colour", rng.nextInt64(), nullptr);
+            cues.appendChild (t, nullptr);
+        }
+
+        root.appendChild (sources, nullptr);
+        root.appendChild (cues, nullptr);
+
+        const auto parsed = StateSerializer::fromValueTree (root);
+        REQUIRE (parsed.has_value());
+
+        for (const auto& c : parsed->cues.cues())
+        {
+            REQUIRE (c.id.isValid());
+            REQUIRE (c.range.start >= 0);
+            REQUIRE (c.range.end > c.range.start);
+            REQUIRE (c.name.size() <= 256);
+        }
+
+        // Feeding it to a processor must not crash either.
+        SampleXProcessor p;
+        const auto bin = StateSerializer::toBinary (*parsed);
+        p.setStateInformation (bin.getData(), static_cast<int> (bin.getSize()));
+        p.pollBackgroundWork();
+    }
+}
+
+TEST_CASE ("overlapping cues get separate lanes", "[plugin][gui]")
+{
+    core::Cue a, b, c, d;
+    a.range = { 0, 100 };
+    b.range = { 50, 150 };   // overlaps a
+    c.range = { 100, 200 };  // fits after a
+    d.range = { 60, 70 };    // overlaps a and b
+    std::vector<const core::Cue*> sorted { &a, &b, &d, &c };
+    const auto lanes = WaveformView::assignLanes (sorted);
+    CHECK (lanes == std::vector<int> { 0, 1, 2, 0 });
 }

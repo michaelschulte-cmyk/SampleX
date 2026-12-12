@@ -6,60 +6,58 @@ namespace samplex
 class AssetLoader::DecodeJob final : public juce::ThreadPoolJob
 {
 public:
-    DecodeJob (AssetLoader& o, juce::File f, core::AssetId id, std::uint64_t gen)
-        : ThreadPoolJob ("SampleX decode"), owner (o), file (std::move (f)), assetId (id), generation (gen) {}
+    DecodeJob (AssetLoader& o, juce::File f, core::AssetId s, core::AssetId id, std::shared_ptr<std::atomic<bool>> c)
+        : ThreadPoolJob ("SampleX decode"), owner (o), file (std::move (f)), slot (s), assetId (id), cancelled (std::move (c)) {}
 
     JobStatus runJob() override
     {
+        auto fail = [this] (const juce::String& msg)
+        {
+            if (! cancelled->load())
+                owner.post ({ slot, nullptr, msg, 0, assetId.value });
+            return jobHasFinished;
+        };
+
         std::unique_ptr<juce::AudioFormatReader> reader (owner.formats.createReaderFor (file));
 
         if (reader == nullptr)
-        {
-            owner.setFailed (generation, file.existsAsFile() ? "Unsupported or damaged audio file: " + file.getFileName()
-                                                 : "File not found: " + file.getFullPathName());
-            return jobHasFinished;
-        }
+            return fail (file.existsAsFile() ? "Unsupported or damaged audio file: " + file.getFileName()
+                                             : "File not found: " + file.getFullPathName());
 
         const auto length = reader->lengthInSamples;
         const auto rate = reader->sampleRate;
         const auto srcChannels = static_cast<int> (reader->numChannels);
 
         if (length <= 0 || srcChannels <= 0 || ! (rate >= 1000.0 && rate <= 768'000.0))
-        {
-            owner.setFailed (generation, "Invalid audio metadata in " + file.getFileName());
-            return jobHasFinished;
-        }
+            return fail ("Invalid audio metadata in " + file.getFileName());
 
         const int channels = juce::jmin (srcChannels, maxChannels);
 
         if (length > maxBytesInMemory / (static_cast<juce::int64> (channels) * static_cast<juce::int64> (sizeof (float))))
-        {
-            owner.setFailed (generation, "File is too large to load into memory (disk streaming is planned): " + file.getFileName());
-            return jobHasFinished;
-        }
+            return fail ("File is too large to load into memory (disk streaming is planned): " + file.getFileName());
 
         core::AudioAssetPtr asset;
 
         try
         {
-            asset = std::make_shared<core::AudioAsset> (assetId, channels, length, rate,
-                                                        file.getFullPathName().toStdString());
+            asset = std::make_shared<core::AudioAsset> (assetId, channels, length, rate, file.getFullPathName().toStdString());
         }
         catch (const std::bad_alloc&)
         {
-            owner.setFailed (generation, "Not enough memory to load " + file.getFileName());
-            return jobHasFinished;
+            return fail ("Not enough memory to load " + file.getFileName());
         }
 
-        owner.setPending (generation, asset); // playable while decoding continues
+        if (cancelled->load())
+            return jobHasFinished;
 
-        // JUCE's reader expects a destination for every requested channel. Extra source
-        // channels beyond maxChannels are ignored (documented limitation).
+        owner.post ({ slot, asset, {}, file.getSize(), assetId.value }); // playable while decoding continues
+
+        // Extra source channels beyond maxChannels are ignored (documented limitation).
         std::vector<float*> dest (static_cast<size_t> (channels));
 
         for (juce::int64 pos = 0; pos < length; pos += chunkFrames)
         {
-            if (shouldExit())
+            if (shouldExit() || cancelled->load())
             {
                 asset->markFailed();
                 return jobHasFinished;
@@ -73,23 +71,20 @@ public:
             if (! reader->read (dest.data(), channels, pos, n))
             {
                 asset->markFailed();
-                owner.setFailed (generation, "Read error while decoding " + file.getFileName());
-                return jobHasFinished;
+                return fail ("Read error while decoding " + file.getFileName());
             }
 
             asset->publishFrames (pos + n);
         }
 
-        if (owner.generation.load() == generation)
-            owner.status = Status::done;
         return jobHasFinished;
     }
 
 private:
     AssetLoader& owner;
     juce::File file;
-    core::AssetId assetId;
-    std::uint64_t generation;
+    core::AssetId slot, assetId;
+    std::shared_ptr<std::atomic<bool>> cancelled;
 };
 
 AssetLoader::AssetLoader()
@@ -99,39 +94,41 @@ AssetLoader::AssetLoader()
 
 AssetLoader::~AssetLoader()
 {
+    cancelAll();
     pool.removeAllJobs (true, -1);
 }
 
-void AssetLoader::load (const juce::File& file)
+std::uint64_t AssetLoader::load (core::AssetId slot, const juce::File& file)
 {
-    cancel();
-    ++generation; // results of older jobs are ignored from now on
+    cancel (slot);
+    auto flag = std::make_shared<std::atomic<bool>> (false);
+    cancelFlags[slot.value] = flag;
+    const core::AssetId assetId { nextAssetId++ };
+    pool.addJob (new DecodeJob (*this, file, slot, assetId, flag), true);
+    return assetId.value;
+}
 
+void AssetLoader::cancel (core::AssetId slot)
+{
+    if (auto it = cancelFlags.find (slot.value); it != cancelFlags.end())
     {
-        std::scoped_lock lock (mutex);
-        error.clear();
-        pending.reset();
+        it->second->store (true);
+        cancelFlags.erase (it);
     }
-
-    status = Status::loading;
-    pool.addJob (new DecodeJob (*this, file, core::AssetId { nextAssetId++ }, generation.load()), true);
 }
 
-void AssetLoader::cancel()
+void AssetLoader::cancelAll()
 {
-    pool.removeAllJobs (true, 0); // signals running jobs; they stop at the next chunk
+    for (auto& [id, flag] : cancelFlags)
+        flag->store (true);
+
+    cancelFlags.clear();
 }
 
-core::AudioAssetPtr AssetLoader::takePendingAsset()
-{
-    std::scoped_lock lock (mutex);
-    return std::exchange (pending, nullptr);
-}
-
-juce::String AssetLoader::getError() const
+std::vector<AssetLoader::Event> AssetLoader::takeEvents()
 {
     std::scoped_lock lock (mutex);
-    return error;
+    return std::exchange (events, {});
 }
 
 bool AssetLoader::isSupportedFile (const juce::File& file) const
@@ -144,23 +141,10 @@ juce::String AssetLoader::getSupportedWildcard() const
     return formats.getWildcardForAllFormats();
 }
 
-void AssetLoader::setPending (std::uint64_t gen, core::AudioAssetPtr asset)
+void AssetLoader::post (Event e)
 {
     std::scoped_lock lock (mutex);
-
-    if (generation.load() == gen)
-        pending = std::move (asset);
-}
-
-void AssetLoader::setFailed (std::uint64_t gen, const juce::String& message)
-{
-    std::scoped_lock lock (mutex);
-
-    if (generation.load() != gen)
-        return;
-
-    error = message;
-    status = Status::failed;
+    events.push_back (std::move (e));
 }
 
 } // namespace samplex

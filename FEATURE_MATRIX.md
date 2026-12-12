@@ -1,6 +1,6 @@
 # FEATURE_MATRIX.md – Funktionsstatus
 
-Stand: 2026-12-12 (Phase 3). Laden, Waveform und Vorhören eines Samples funktionieren.
+Stand: 2026-12-12 (Phase 4). Laden, Waveform, Cues anlegen/löschen/sperren mit Undo und Projekt-Recall funktionieren. Cues spielen noch nicht einzeln (Phase 5).
 
 Statusstufen (nur aufsteigend, jede Stufe braucht Nachweis):
 Geplant → In Entwicklung → Implementiert → Gebaut → Automatisch getestet → Hörtest bestanden → Host-validiert → Release-bereit
@@ -10,15 +10,15 @@ Geplant → In Entwicklung → Implementiert → Gebaut → Automatisch getestet
 | Import | Drag & Drop auf Waveform (Pads/Slots folgen) | 3 | Gebaut | Code-Pfad; nicht automatisiert per echter Drag-Geste getestet |
 | Import | Async Decoding WAV/AIFF/FLAC/MP3/OGG | 3 | Automatisch getestet | tests/plugin: WAV/AIFF/FLAC verlustfrei, OGG/MP3 geladen |
 | Import | Disk-Streaming großer Dateien | 3+ | Geplant | aktuell RAM-Limit 2 GB |
-| Import | Missing-File-Recovery | 4 | In Entwicklung | Pfad bleibt erhalten, Meldung; Suche/Neu-Verknüpfen fehlt |
+| Import | Missing-File-Recovery | 4 | Automatisch getestet | Relink mit Fingerabdruck-Warnung; automatische Suche fehlt |
 | WaveX | Multi-Resolution-Peak-Cache | 3 | Automatisch getestet | tests/core/PeakCacheTests.cpp (exakt vs. Brute Force) |
 | WaveX | Zoom bis Einzelsample | 3 | Gebaut | manuell nicht in DAW geprüft |
 | WaveX | Frequenzfarbige Waveform | 7 | Geplant | – |
 | WaveX | Spektralansicht | 7 | Geplant | – |
 | WaveX | Snap (Transient/Beat/Zero-Crossing/Cue) | 6 | Geplant | – |
-| CueX | Unabhängige überlappende Cues, stabile IDs | 4 | Automatisch getestet (Grundmodell) | tests/core/CueTests.cpp |
-| CueX | Undo/Redo, Lock, Gruppen, Batch | 4 | Geplant | – |
-| CueX | 128+ Cue-Slots | 4 | Geplant | – |
+| CueX | Unabhängige überlappende Cues, stabile IDs | 4 | Automatisch getestet | tests/core/CueTests.cpp, tests/plugin Recall |
+| CueX | Undo/Redo, Lock (Gruppen, Batch offen) | 4 | Automatisch getestet (Undo, Lock) | tests/core/UndoHistoryTests.cpp, tests/plugin |
+| CueX | 128+ Cue-Slots | 4 | Automatisch getestet | Limit 4096, Test |
 | MIDI | Hold & Press Mapping (A) | 6 | Geplant | – |
 | MIDI | Pad halten + Klick (B) | 6 | Geplant | – |
 | MIDI | Region auf Pad ziehen (C) | 6 | Geplant | – |

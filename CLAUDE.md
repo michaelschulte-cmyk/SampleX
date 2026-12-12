@@ -90,10 +90,16 @@ mit `xvfb-run -a ctest ...`). Sanitizer-Lauf: `-DSAMPLEX_BUILD_PLUGIN=OFF -DCMAK
   Spielbarkeit, exakter Multi-Resolution-Peak-Cache, Waveform mit Zoom bis Einzelsample,
   Vorhör-Player (jede Note spielt die Datei), State mit Dateipfad. 31 Tests grün
   (25 Kern inkl. ASan/UBSan/TSan-Lauf, 6 Integration mit echten Dateien).
+- Phase 4 (2026-12-12): Mehrere Quellen, Cues (anlegen/löschen/sperren, Überlappung,
+  Bahnen in der Waveform), Undo/Redo, State v3 mit Migration und Fuzz-Test, Relink mit
+  Fingerabdruck. 43 Tests grün. Cues spielen noch nicht einzeln.
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
+- Michael (2026-12-12): „stelle erst alles fertig, ich teste dann“ → Phasen ohne
+  Zwischenfreigabe durcharbeiten, nur bei Entscheidungen/Blockern melden.
 
 ## Exakter Fortsetzungspunkt
-Phase 4: Cue-Datenmodell vollständig (Undo/Redo, versionierte Serialisierung der Cues,
-Missing-File-Recovery mit Neu-Verknüpfen, optional eingebettetes Audio). Danach Phase 5:
-Voice-Engine, die den Vorhör-Player ersetzt. Cue-Overlays/Griffe in der Waveform ab Phase 4.
+Phase 5: Voice-Engine (docs/VOICE_ENGINE.md): Cue-Snapshot an den Audio-Thread,
+Note→Cue-Zuordnung (vorläufig: Cue n auf Note 36+n-1), Playback-Modi Gate/One-Shot/Toggle/
+Loop/Ping-Pong/Retrigger, Choke, Voice-Stealing klickfrei, hochwertige Interpolation,
+Panic. Ersetzt den Vorhör-Player.
 Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.

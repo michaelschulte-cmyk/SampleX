@@ -2,20 +2,24 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "samplex/core/Cue.h"
 #include "samplex/core/PeakCache.h"
+
+#include <optional>
 
 namespace samplex
 {
 
 class SampleXProcessor;
 
-/** WaveX, Phase 3: draws the real loaded audio from the peak cache.
+/** WaveX: draws the real audio of the active source from its peak cache, plus its cues.
 
-    - Mouse wheel: zoom around the mouse position; Shift + wheel or horizontal wheel: scroll.
-    - Drag: scroll. Double-click: show the whole file.
-    - Overview strip shows the complete file and the visible window.
-    - At high zoom individual samples are drawn as points.
-    - Accepts audio files by drag and drop. */
+    Interaction:
+    - Drag in the waveform: select a range (becomes a cue with "Add Cue" / C / Enter).
+    - Click a cue bar in the lanes above the waveform: select the cue.
+    - Mouse wheel: zoom around the mouse. Shift + wheel / horizontal wheel / Shift + drag: scroll.
+    - Overview strip: click or drag to jump. Double-click: whole file.
+    - Accepts audio files by drag and drop (adds a new source, existing cues stay). */
 class WaveformView final : public juce::Component,
                            public juce::FileDragAndDropTarget,
                            private juce::Timer
@@ -29,6 +33,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
@@ -36,24 +41,46 @@ public:
     void fileDragExit (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray& files, int, int) override;
 
+    /** Current selection in source frames, if any. */
+    [[nodiscard]] std::optional<core::SourceRange> getSelection() const noexcept { return selection; }
+    void clearSelection() { selection.reset(); repaint(); }
+
+    /** Lane assignment for overlapping cues: greedy, in start order. Exposed for tests. */
+    static std::vector<int> assignLanes (const std::vector<const core::Cue*>& cuesSortedByStart);
+
 private:
+    enum class DragMode { none, select, scroll, overview };
+
     void timerCallback() override;
+    void layoutLanes();
     void drawChannel (juce::Graphics&, juce::Rectangle<int> area, int channel, core::SourceRange range, juce::Colour);
     void drawOverview (juce::Graphics&, juce::Rectangle<int> area);
+    void drawCues (juce::Graphics&);
     void clampView();
     [[nodiscard]] core::SamplePosition xToPosition (float x) const;
     [[nodiscard]] float positionToX (double pos) const;
+    [[nodiscard]] core::SamplePosition sourceLength() const;
 
     SampleXProcessor& processor;
-    juce::Rectangle<int> mainArea, overviewArea;
+    juce::Rectangle<int> laneArea, mainArea, overviewArea;
 
     core::SamplePosition viewStart = 0;
     core::SamplePosition viewLength = 0; // 0 = whole file
     core::SamplePosition dragStartView = 0;
+    core::SamplePosition dragAnchor = 0;
+    DragMode dragMode = DragMode::none;
+    std::optional<core::SourceRange> selection;
+
     std::uint64_t lastRevision = ~0ull;
-    std::uint64_t lastAssetId = 0;
+    std::uint64_t lastSource = 0;
     bool dragHover = false;
     std::vector<core::MinMax> scratch;
+
+    struct CueBar { core::CueId id; juce::Rectangle<float> bounds; };
+    std::vector<CueBar> cueBars; // hit-testing, rebuilt on paint
+
+    static constexpr int laneHeight = 16;
+    static constexpr int maxLanes = 4;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WaveformView)
 };
