@@ -8,13 +8,51 @@ namespace samplex
 
 CuePanel::CuePanel (SampleXProcessor& p) : processor (p)
 {
-    setupCombo (modeBox, "Mode");
+    setupCombo (modeBox, {});
+    inlineLabels.emplace_back (&modeBox, "Mode");
     modeBox.addItemList ({ "Gate", "One-Shot", "Toggle", "Loop (hold)", "Loop (toggle)" }, 1);
     modeBox.onChange = [this] { apply ([this] (core::CuePlayback& pb) { pb.mode = static_cast<core::PlayMode> (modeBox.getSelectedId() - 1); }); };
 
-    setupCombo (loopBox, "Loop");
+    setupCombo (loopBox, {});
+    inlineLabels.emplace_back (&loopBox, "Loop");
     loopBox.addItemList ({ "Forward", "Ping-Pong" }, 1);
     loopBox.onChange = [this] { apply ([this] (core::CuePlayback& pb) { pb.loopDirection = static_cast<core::LoopDirection> (loopBox.getSelectedId() - 1); }); };
+
+    setupCombo (timeBox, {});
+    inlineLabels.emplace_back (&timeBox, "Time");
+    timeBox.addItemList ({ "Tape", "Elastic", "Sync" }, 1);
+    timeBox.setTooltip ("Tape: pitch and length change together. Elastic: independent pitch and length. "
+                        "Sync: the cue lasts a number of beats at the host tempo.");
+    timeBox.onChange = [this] { apply ([this] (core::CuePlayback& pb) { pb.timeMode = static_cast<core::TimeMode> (timeBox.getSelectedId() - 1); }); };
+
+    for (auto* bar : { &stretchBar, &beatsBar })
+    {
+        bar->setWantsKeyboardFocus (false);
+        bar->setColour (juce::Slider::trackColourId, theme::brandCopper.withAlpha (0.55f));
+        bar->setColour (juce::Slider::backgroundColourId, theme::displayLcd);
+        bar->onDragStart = [this] { processor.beginCueEditGesture(); };
+        bar->onDragEnd = [this] { processor.endCueEditGesture(); };
+        addAndMakeVisible (*bar);
+        inlineLabels.emplace_back (bar, "Length");
+    }
+
+    stretchBar.setRange (0.25, 4.0, 0.01);
+    stretchBar.setSkewFactorFromMidPoint (1.0);
+    stretchBar.setDoubleClickReturnValue (true, 1.0);
+    stretchBar.textFromValueFunction = [] (double v) { return juce::String (v, 2) + " x"; };
+    stretchBar.setTooltip ("Elastic length: 1.00 x = original, 2.00 x = twice as long (same pitch).");
+    stretchBar.onValueChange = [this] { apply ([this] (core::CuePlayback& pb) { pb.stretch = static_cast<float> (stretchBar.getValue()); }); };
+
+    beatsBar.setRange (0.25, 64.0, 0.25);
+    beatsBar.setSkewFactorFromMidPoint (4.0);
+    beatsBar.setDoubleClickReturnValue (true, 4.0);
+    beatsBar.textFromValueFunction = [] (double v)
+    {
+        const bool whole = std::abs (v - std::round (v)) < 1e-9;
+        return juce::String (v, whole ? 0 : 2) + (std::abs (v - 1.0) < 1e-9 ? " beat" : " beats");
+    };
+    beatsBar.setTooltip ("Sync length in beats at the host tempo.");
+    beatsBar.onValueChange = [this] { apply ([this] (core::CuePlayback& pb) { pb.syncBeats = static_cast<float> (beatsBar.getValue()); }); };
 
     setupCombo (chokeBox, "Choke");
     chokeBox.addItem ("Off", 1);
@@ -59,12 +97,12 @@ CuePanel::CuePanel (SampleXProcessor& p) : processor (p)
     monoButton.onClick = [this] { apply ([this] (core::CuePlayback& pb) { pb.mono = monoButton.getToggleState(); }); };
 
     setupKnob (pitch, "Pitch", -48.0, 48.0, 1.0, 0.0, " st", true);
-    setupKnob (fine, "Fine Tune", -100.0, 100.0, 1.0, 0.0, " ct", true);
+    setupKnob (fine, "Fine", -100.0, 100.0, 1.0, 0.0, " ct", true);
     setupKnob (gain, "Gain", -60.0, 12.0, 0.1, 0.0, " dB");
     setupKnob (pan, "Pan", -1.0, 1.0, 0.01, 0.0, {});
     setupKnob (attack, "Attack", 0.5, 2000.0, 0.1, 1.0, " ms");
     setupKnob (release, "Release", 1.0, 5000.0, 0.1, 15.0, " ms");
-    setupKnob (xfade, "Loop X-Fade", 0.0, 500.0, 0.1, 5.0, " ms");
+    setupKnob (xfade, "X-Fade", 0.0, 500.0, 0.1, 5.0, " ms");
     setupKnob (velocity, "Velocity", 0.0, 100.0, 1.0, 100.0, " %");
 
     attack.slider.setSkewFactorFromMidPoint (50.0);
@@ -107,7 +145,9 @@ void CuePanel::setupCombo (juce::ComboBox& box, const juce::String& name)
 {
     box.setWantsKeyboardFocus (false);
     addAndMakeVisible (box);
-    comboLabels.emplace_back (&box, name);
+
+    if (name.isNotEmpty())
+        comboLabels.emplace_back (&box, name);
 }
 
 void CuePanel::apply (const std::function<void (core::CuePlayback&)>& change)
@@ -178,6 +218,12 @@ void CuePanel::refresh()
     release.slider.setValue (pb.releaseMs, juce::dontSendNotification);
     xfade.slider.setValue (pb.loopCrossfadeMs, juce::dontSendNotification);
     velocity.slider.setValue (pb.velocitySensitivity * 100.0, juce::dontSendNotification);
+    timeBox.setSelectedId (static_cast<int> (pb.timeMode) + 1, juce::dontSendNotification);
+    stretchBar.setValue (pb.stretch, juce::dontSendNotification);
+    beatsBar.setValue (pb.syncBeats, juce::dontSendNotification);
+    stretchBar.setVisible (pb.timeMode != core::TimeMode::sync);
+    beatsBar.setVisible (pb.timeMode == core::TimeMode::sync);
+    stretchBar.setEnabled (enabled && pb.timeMode == core::TimeMode::elastic);
 
     const bool looping = pb.mode == core::PlayMode::loopHold || pb.mode == core::PlayMode::loopToggle;
     loopBox.setEnabled (enabled && looping);
@@ -258,6 +304,14 @@ void CuePanel::paint (juce::Graphics& g)
         g.drawText (k->name.toUpperCase(), k->labelArea, juce::Justification::centred);
     }
 
+    for (auto& [comp, name] : inlineLabels)
+    {
+        if (! comp->isVisible())
+            continue;
+        g.setColour (theme::textOnDarkMuted.withAlpha (comp->isEnabled() ? 1.0f : 0.5f));
+        g.drawText (name.toUpperCase(), comp->getBounds().withX (comp->getX() - 52).withWidth (48), juce::Justification::centredLeft);
+    }
+
     for (auto& [box, name] : comboLabels)
     {
         g.setColour (theme::textOnDarkMuted.withAlpha (box->isEnabled() ? 1.0f : 0.5f));
@@ -281,8 +335,8 @@ void CuePanel::resized()
 
     // 2. Pitch and fine tune: knob + big value.
     {
-        auto col = area.removeFromLeft (204);
-        auto pitchArea = col.removeFromLeft (108);
+        auto col = area.removeFromLeft (200);
+        auto pitchArea = col.removeFromLeft (106);
         pitch.slider.setBounds (pitchArea.removeFromLeft (56).withSizeKeepingCentre (56, 56));
         pitchValueArea = pitchArea.withTrimmedLeft (6).withSizeKeepingCentre (pitchArea.getWidth() - 6, 64);
         fine.slider.setBounds (col.removeFromLeft (44).withSizeKeepingCentre (44, 44));
@@ -292,24 +346,28 @@ void CuePanel::resized()
 
     // 3. Mode and loop direction.
     {
-        auto col = area.removeFromLeft (128);
-        col.removeFromTop (17);
-        modeBox.setBounds (col.removeFromTop (26));
-        col.removeFromTop (22);
-        loopBox.setBounds (col.removeFromTop (26));
+        auto col = area.removeFromLeft (178).withTrimmedLeft (52);
+        col = col.withSizeKeepingCentre (col.getWidth(), 4 * 25 + 3 * 4);
+        for (auto* c : std::initializer_list<juce::Component*> { &modeBox, &loopBox, &timeBox })
+        {
+            c->setBounds (col.removeFromTop (25));
+            col.removeFromTop (4);
+        }
+        stretchBar.setBounds (col.removeFromTop (25));
+        beatsBar.setBounds (stretchBar.getBounds());
     }
     gap();
 
     // 4. Small knobs.
     {
-        auto col = area.removeFromLeft (318);
+        auto col = area.removeFromLeft (276);
         const int w = col.getWidth() / 6;
 
         for (auto* k : { &gain, &pan, &attack, &release, &xfade, &velocity })
         {
             auto c = col.removeFromLeft (w);
             k->labelArea = c.removeFromTop (18);
-            k->slider.setBounds (c.withSizeKeepingCentre (w, 74));
+            k->slider.setBounds (c.withSizeKeepingCentre (w, 80));
         }
     }
     gap();

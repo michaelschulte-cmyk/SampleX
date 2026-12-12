@@ -42,8 +42,11 @@ private:
     core::CueId shownCue;
     bool updating = false;
 
-    juce::ComboBox modeBox, loopBox, chokeBox, noteBox, channelBox;
-    std::vector<std::pair<juce::ComboBox*, juce::String>> comboLabels;
+    juce::ComboBox modeBox, loopBox, chokeBox, noteBox, channelBox, timeBox;
+    std::vector<std::pair<juce::ComboBox*, juce::String>> comboLabels;      // label above
+    std::vector<std::pair<juce::Component*, juce::String>> inlineLabels;    // label to the left
+    juce::Slider stretchBar { juce::Slider::LinearBar, juce::Slider::TextBoxLeft },
+                 beatsBar { juce::Slider::LinearBar, juce::Slider::TextBoxLeft };
     juce::ToggleButton reverseButton { "Reverse" }, monoButton { "Mono" }, chromaticButton { "Chromatic" };
     juce::TextButton learnButton { "Learn" };
     Knob pitch, fine, gain, pan, attack, release, xfade, velocity;

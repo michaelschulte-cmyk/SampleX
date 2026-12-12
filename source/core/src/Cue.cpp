@@ -36,6 +36,9 @@ void CuePlayback::sanitise() noexcept
     chokeGroup = std::clamp (chokeGroup, 0, 16);
     midiNote = std::clamp (midiNote, -1, 127);
     midiChannel = std::clamp (midiChannel, 0, 16);
+    if (static_cast<int> (timeMode) > static_cast<int> (TimeMode::sync)) timeMode = TimeMode::tape;
+    stretch = clampFinite (stretch, 0.25f, 4.0f, 1.0f);
+    syncBeats = clampFinite (syncBeats, 0.25f, 64.0f, 4.0f);
 }
 
 std::optional<CueId> CueCollection::addCue (AssetId source, SamplePosition start, SamplePosition end,

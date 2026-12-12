@@ -19,3 +19,6 @@ endif()
 
 find_package(Threads REQUIRED)
 target_link_libraries(samplex_core PUBLIC Threads::Threads)
+
+# Signalsmith Stretch (header-only, MIT) for elastic voices, used only inside VoiceEngine.cpp.
+target_link_libraries(samplex_core PRIVATE signalsmith-stretch)

@@ -15,7 +15,8 @@ namespace ids
         sustain ("sustain"), release ("release"), edgeFade ("edgeFade"), loopXfade ("loopCrossfade"),
         velSens ("velocitySensitivity"), loopStart ("loopStart"), loopEnd ("loopEnd"), choke ("choke"),
         note ("note"), channel ("channel"), keyMode ("keyMode"), chromaticCue ("chromaticCue"),
-        layerOnCollision ("layerOnCollision"), outputDb ("outputDb");
+        layerOnCollision ("layerOnCollision"), outputDb ("outputDb"),
+        timeMode ("timeMode"), stretch ("stretch"), syncBeats ("syncBeats");
 }
 
 namespace
@@ -61,6 +62,9 @@ namespace
         t.setProperty (ids::choke, p.chokeGroup, nullptr);
         t.setProperty (ids::note, p.midiNote, nullptr);
         t.setProperty (ids::channel, p.midiChannel, nullptr);
+        t.setProperty (ids::timeMode, static_cast<int> (p.timeMode), nullptr);
+        t.setProperty (ids::stretch, p.stretch, nullptr);
+        t.setProperty (ids::syncBeats, p.syncBeats, nullptr);
         return t;
     }
 
@@ -93,6 +97,10 @@ namespace
         p.chokeGroup = static_cast<int> (juce::jlimit<juce::int64> (0, 16, readInt64 (t, ids::choke, 0)));
         p.midiNote = static_cast<int> (juce::jlimit<juce::int64> (-1, 127, readInt64 (t, ids::note, -1)));
         p.midiChannel = static_cast<int> (juce::jlimit<juce::int64> (0, 16, readInt64 (t, ids::channel, 0)));
+        const auto tm = readInt64 (t, ids::timeMode, 0);
+        p.timeMode = tm == 1 ? core::TimeMode::elastic : tm == 2 ? core::TimeMode::sync : core::TimeMode::tape;
+        p.stretch = readFloat (t, ids::stretch, p.stretch);
+        p.syncBeats = readFloat (t, ids::syncBeats, p.syncBeats);
         return p;
     }
 }

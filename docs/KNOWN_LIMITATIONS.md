@@ -27,3 +27,6 @@ Status: Gerüst (angelegt Phase 1, ausgearbeitet in Phase 1).
 - Panels „Heritage“ und „Flip“ aus dem Referenzbild fehlen bewusst, bis die Funktionen existieren. BPM/Key im Display fehlen, bis es eine Erkennung gibt.
 - Edition und Fenstergröße sind App-weite Einstellungen (alle SampleX-Fenster gleich), gespeichert unter ~/Library/Application Support/MZO Beatz/SampleX bzw. dem OS-Äquivalent.
 - GUI-Bildrate und GUI-Last in echten DAWs noch nicht gemessen.
+- Elastic: höchstens 16 gleichzeitig elastische Stimmen, weitere spielen im Tape-Modus. Eingaberate auf 16 Quellframes pro Ausgabesample begrenzt.
+- Elastic: noch kein Hörtest mit echtem Material; Transienten können bei starken Faktoren weich werden. Sync passt nur die Länge an, kein Einrasten auf die Taktposition des Hosts.
+- Elastic: Anschlag kostet einen kurzen Rechenschub (Vorlauf für Start ohne Latenz).

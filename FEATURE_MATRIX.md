@@ -33,7 +33,8 @@ Geplant → In Entwicklung → Implementiert → Gebaut → Automatisch getestet
 | Voice | 128 Stimmen | 5 | Automatisch getestet (Grenze), CPU nicht gemessen | tests/core: 300 Anschläge |
 | Voice | Multi-Out | 5 | Geplant | – |
 | Elastic | Unabhängig Pitch/Speed | 8 | Geplant | – |
-| Elastic | Stretch-Modi (Pure HD … Granular, Auto) | 8 | Geplant | – |
+| Elastic | Tape / Elastic / Sync pro Cue (Signalsmith Stretch) | 8 | Automatisch gemessen (Länge, Tonhöhe, Latenz) | tests/core/ElasticTests.cpp; kein Hörtest |
+| Elastic | Weitere Modi (Percussive, Granular, Auto) | 8+ | Offen | – |
 | Elastic | Fit to Length, Host-Sync | 8 | Geplant | – |
 | Elastic | Formant | 8 | Geplant | – |
 | SmartCut | Onset/Transient | 9 | Geplant | – |

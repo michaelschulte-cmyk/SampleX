@@ -107,12 +107,14 @@ mit `xvfb-run -a ctest ...`). Sanitizer-Lauf: `-DSAMPLEX_BUILD_PLUGIN=OFF -DCMAK
   Status-Werte, Tastatur (Pfeile, Leertaste). Mac-Test-Installer (.pkg, Universal, unsigniert) wird in
   CI gebaut und als Pre-Release „test-build“ veröffentlicht. Michael fand die Screenshots „gut“.
 - Michael (2026-12-12): Signieren/Notarisieren erst, wenn das Plugin fertig ist.
+- Phase 8 (2026-12-12): Elastic mit Signalsmith Stretch 1.4.0 (MIT): Zeitmodi Tape/Elastic/Sync pro Cue,
+  16 elastische Stimmen, Start ohne Latenz, Host-Tempo, Messtests (Länge, Tonhöhe, Samplerate),
+  CPU ca. 2 %/Stimme im Container. Kein Hörtest bisher.
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
 - Michael (2026-12-12): „stelle erst alles fertig, ich teste dann“ → Phasen ohne
   Zwischenfreigabe durcharbeiten, nur bei Entscheidungen/Blockern melden.
 
 ## Exakter Fortsetzungspunkt
-Phase 8: Elastic (Time-Stretch/Pitch getrennt) und Host-Sync (docs/TIME_STRETCH_RESEARCH.md).
-Erst Lizenz-/Qualitätsentscheidung Stretch-Engine (offene Entscheidung 5): Signalsmith Stretch (MIT)
-als Standard-Kandidat bauen und messen. Messumgebung zuerst (Dauer, Tonhöhe, Transienten).
+Phase 9: SmartCut (Transienten-/Onset-Erkennung → Cue-Vorschläge, Nulldurchgang-Snap, Raster),
+siehe ROADMAP.md. Danach Phase 10 (Heritage/DNA), 11 (Resampling/Export), 12 (Flip regelbasiert).
 Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.

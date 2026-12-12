@@ -50,6 +50,11 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     const int numSamples = buffer.getNumSamples();
     auto* const* out = buffer.getArrayOfWritePointers();
 
+    // Host tempo for sync cues (0 when the host gives none).
+    if (auto* hostPlayHead = getPlayHead())
+        if (const auto position = hostPlayHead->getPosition())
+            voices.setTempo (position->getBpm().orFallback (0.0));
+
     // Note-ons go through learn and live chop first: while armed, notes are captured, not played.
     auto handleNoteOn = [this, snapshot] (int channel, int note, float velocity)
     {

@@ -4,6 +4,22 @@
 include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)
 
+# Signalsmith Linear 0.6.4 (MIT): FFT and vector helpers used by Signalsmith Stretch.
+FetchContent_Declare(signalsmith-linear
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+    GIT_TAG        de55e6a50ffcf6f8f43f649692d94691c7025151 # 0.6.4
+    GIT_SHALLOW    FALSE)
+FetchContent_MakeAvailable(signalsmith-linear)
+
+# Signalsmith Stretch 1.4.0 (MIT): pitch/time stretching for Elastic (Phase 8).
+FetchContent_Declare(signalsmith-stretch
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+    GIT_TAG        a670068d9aeb64913331d5cc29337b19a457a7df # 1.4.0
+    GIT_SHALLOW    FALSE)
+FetchContent_MakeAvailable(signalsmith-stretch)
+# Third-party headers: no warnings from their code in our strict builds.
+set_target_properties(signalsmith-stretch signalsmith-linear PROPERTIES SYSTEM TRUE)
+
 if(SAMPLEX_BUILD_PLUGIN)
     # JUCE 9.0.7 (commercial EULA / Starter tier, see docs/LICENSING.md)
     FetchContent_Declare(juce

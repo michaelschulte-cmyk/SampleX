@@ -271,7 +271,7 @@ void SampleXEditor::layoutContent()
         w.removeFromTop (6);
         infoArea = w.removeFromTop (18);
         w.removeFromTop (4);
-        stripArea = w.removeFromBottom (128);
+        stripArea = w.removeFromBottom (136);
         w.removeFromBottom (8);
         waveform.setBounds (w);
         cuePanel.setBounds (stripArea);

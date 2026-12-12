@@ -14,7 +14,7 @@ kommerziellen Release alle Punkte mit „PRÜFEN“ juristisch bestätigen lasse
 | CLAP | MIT | gratis | ✅ |
 | clap-juce-extensions | MIT | gratis | ✅ (inoffiziell, nicht vom JUCE-Team) |
 | VST2 | Kein neues SDK lizenzierbar | – | ❌ nicht geplant |
-| Signalsmith Stretch | MIT | gratis | ✅ Kandidat |
+| Signalsmith Stretch 1.4.0 (+ Signalsmith Linear 0.6.4) | MIT | gratis | ✅ eingebunden (Phase 8), Lizenzhinweis in About/Doku nötig |
 | Bungee | MPL-2.0 (Bungee Pro kommerziell) | gratis / Pro auf Anfrage | ✅ Kandidat (MPL: Änderungen an Bungee-Dateien offenlegen) |
 | Rubber Band | GPL v2+ oder kommerziell | kommerzielle Lizenz kostenpflichtig | ⚠️ nur mit kommerzieller Lizenz |
 | zplane élastique | Kommerziell, individuelles Angebot | auf Anfrage, 3 Wochen Evaluation | ⚠️ Angebot einholen |

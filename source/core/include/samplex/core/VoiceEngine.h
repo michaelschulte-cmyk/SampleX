@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace samplex::core
@@ -82,6 +83,7 @@ class VoiceEngine
 public:
     static constexpr int maxPolyphony = 128;            // sounding voices
     static constexpr int numSlots = maxPolyphony + 32;  // extra slots for voices fading out
+    static constexpr int maxElasticVoices = 16;         // voices with independent pitch/time at once
 
     struct Cursor
     {
@@ -89,9 +91,18 @@ public:
         double position = -1.0; // source frames, -1 = idle
     };
 
-    VoiceEngine() noexcept;
+    VoiceEngine();
+    ~VoiceEngine();
 
-    void prepare (double outputSampleRate) noexcept;
+    /** Allocates everything (including the elastic stretchers). Not real-time safe. */
+    void prepare (double outputSampleRate);
+
+    /** Host tempo for sync mode, in BPM; 0 = unknown (sync cues then use their stretch value). */
+    void setTempo (double bpm) noexcept { tempo = bpm > 0.0 ? bpm : 0.0; }
+
+    /** Output latency of elastic voices is compensated at the start (zero-latency start);
+        this is the extra decay after a non-looping elastic cue ends, in output samples. */
+    [[nodiscard]] int elasticTailSamples() const noexcept;
 
     void noteOn (const InstrumentSnapshot* snapshot, int channel, int note, float velocity) noexcept;
 
@@ -143,6 +154,14 @@ private:
         float edgeFadeSamples = 0.0f;
         float gainL = 1.0f, gainR = 1.0f;
         std::uint64_t age = 0;
+
+        // Elastic (independent pitch/time).
+        int elastic = -1;             // stretcher index, -1 = tape playback
+        double inputRate = 1.0;       // source frames per output sample
+        double inputAccumulator = 0.0;
+        double sourceRate = 48000.0;
+        int tailRemaining = -1;       // output samples left after the input ended, -1 = running
+        bool inputEnded = false;
     };
 
     [[nodiscard]] bool isSounding (const Voice& v) const noexcept { return v.stage != Stage::idle && v.stage != Stage::fade; }
@@ -153,6 +172,15 @@ private:
     Voice* allocate() noexcept;
     bool advanceEnvelope (Voice& v) noexcept; // false when the voice has finished
     void renderVoice (Voice& v, const AudioAsset& asset, float* const* out, int numOut, int numSamples) noexcept;
+    void renderElastic (Voice& v, const AudioAsset& asset, float* const* out, int numOut, int numSamples) noexcept;
+    bool startElastic (Voice& v, const AudioAsset& asset, double timeFactor, double semitones) noexcept;
+    int readElasticInput (Voice& v, const AudioAsset& asset, float* left, float* right, int frames) noexcept;
+    [[nodiscard]] double timeFactorFor (const CuePlayback&, SourceRange, double sourceRate) const noexcept;
+    void freeElastic (Voice& v) noexcept;
+
+    struct ElasticPool;
+    std::unique_ptr<ElasticPool> elasticPool;
+    double tempo = 0.0;
 
     std::array<Voice, numSlots> voices {};
     std::array<bool, 17> pedalDown {};

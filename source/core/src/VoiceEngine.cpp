@@ -1,6 +1,8 @@
 #include "samplex/core/VoiceEngine.h"
 #include "samplex/core/SincInterpolator.h"
 
+#include <signalsmith-stretch/signalsmith-stretch.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -35,7 +37,58 @@ void InstrumentSnapshot::rebuildNoteMap()
     }
 }
 
-VoiceEngine::VoiceEngine() noexcept
+struct VoiceEngine::ElasticPool
+{
+    static constexpr int chunk = 256;                 // output samples per process() call
+    static constexpr double maxInputRate = 16.0;      // source frames per output sample
+    static constexpr int maxInput = chunk * 16 + 16;
+
+    struct Slot
+    {
+        Slot() : stretch (12345) {} // fixed seed: reproducible output
+        signalsmith::stretch::SignalsmithStretch<float> stretch;
+        bool busy = false;
+    };
+
+    std::array<Slot, maxElasticVoices> slots;
+    std::vector<float> inL, inR, outL, outR, seekL, seekR;
+
+    void prepare (double rate)
+    {
+        for (auto& s : slots)
+        {
+            s.stretch.presetDefault (2, static_cast<float> (rate));
+            s.busy = false;
+        }
+
+        const auto& st = slots[0].stretch;
+        const auto seekMax = static_cast<size_t> (st.inputLatency() + maxInputRate * st.outputLatency() + 16);
+        inL.assign (maxInput, 0.0f); inR.assign (maxInput, 0.0f);
+        outL.assign (chunk, 0.0f); outR.assign (chunk, 0.0f);
+        seekL.assign (seekMax, 0.0f); seekR.assign (seekMax, 0.0f);
+
+        // Warm-up: the library sizes some scratch buffers on first use; do that here, not on the audio thread.
+        for (auto& s : slots)
+        {
+            float* in[2] { seekL.data(), seekR.data() };
+            s.stretch.outputSeek (in, s.stretch.outputSeekLength (1.0f));
+            float* inBlock[2] { inL.data(), inR.data() };
+            float* outBlock[2] { outL.data(), outR.data() };
+            s.stretch.process (inBlock, chunk, outBlock, chunk);
+            s.stretch.reset();
+        }
+    }
+};
+
+VoiceEngine::~VoiceEngine() = default;
+
+int VoiceEngine::elasticTailSamples() const noexcept
+{
+    const auto& st = elasticPool->slots[0].stretch;
+    return st.outputLatency() + st.inputLatency();
+}
+
+VoiceEngine::VoiceEngine() : elasticPool (std::make_unique<ElasticPool>())
 {
     for (size_t i = 0; i < voices.size(); ++i)
     {
@@ -44,10 +97,11 @@ VoiceEngine::VoiceEngine() noexcept
     }
 }
 
-void VoiceEngine::prepare (double outputSampleRate) noexcept
+void VoiceEngine::prepare (double outputSampleRate)
 {
     outputRate = outputSampleRate > 0.0 ? outputSampleRate : 48000.0;
     fastFadeStep = static_cast<float> (1.0 / std::max (1.0, fastFadeSeconds * outputRate));
+    elasticPool->prepare (outputRate);
 
     for (auto& v : voices)
         v = Voice {};
@@ -189,6 +243,7 @@ void VoiceEngine::startVoice (const InstrumentSnapshot& snap, const PlayableCue&
     }
 
     auto* v = allocate();
+    freeElastic (*v);
     *v = Voice {};
     v->cue = cue.id;
     v->source = cue.source;
@@ -233,6 +288,206 @@ void VoiceEngine::startVoice (const InstrumentSnapshot& snap, const PlayableCue&
     {
         v->gainL = level * std::min (1.0f, 1.0f - pb.pan); // balance for stereo sources
         v->gainR = level * std::min (1.0f, 1.0f + pb.pan);
+    }
+
+    // Elastic / sync: independent pitch and length. Without a free stretcher the voice plays
+    // in tape mode (documented limit: maxElasticVoices at once).
+    if (pb.timeMode != TimeMode::tape)
+        startElastic (*v, *asset, timeFactorFor (pb, cue.range, asset->sampleRate()), std::clamp (semis, -72.0, 72.0));
+}
+
+double VoiceEngine::timeFactorFor (const CuePlayback& pb, SourceRange range, double sourceRate) const noexcept
+{
+    if (pb.timeMode == TimeMode::sync && tempo > 0.0 && range.length() > 0)
+    {
+        const double cueSeconds = static_cast<double> (range.length()) / sourceRate;
+        return std::clamp (static_cast<double> (pb.syncBeats) * 60.0 / tempo / cueSeconds, 1.0 / 16.0, 16.0);
+    }
+
+    return pb.timeMode == TimeMode::tape ? 1.0 : static_cast<double> (pb.stretch);
+}
+
+void VoiceEngine::freeElastic (Voice& v) noexcept
+{
+    if (v.elastic >= 0)
+        elasticPool->slots[static_cast<size_t> (v.elastic)].busy = false;
+
+    v.elastic = -1;
+}
+
+bool VoiceEngine::startElastic (Voice& v, const AudioAsset& asset, double timeFactor, double semitones) noexcept
+{
+    auto& pool = *elasticPool;
+    int index = -1;
+
+    for (int i = 0; i < maxElasticVoices && index < 0; ++i)
+        if (! pool.slots[static_cast<size_t> (i)].busy)
+            index = i;
+
+    if (index < 0)
+        return false;
+
+    auto& slot = pool.slots[static_cast<size_t> (index)];
+    slot.busy = true;
+    v.elastic = index;
+    v.sourceRate = asset.sampleRate();
+    v.inputRate = std::clamp (asset.sampleRate() / outputRate / timeFactor, 1.0 / 64.0, ElasticPool::maxInputRate);
+    v.inputAccumulator = 0.0;
+    v.tailRemaining = -1;
+    v.inputEnded = false;
+
+    // Content keeps its frequency in cycles per sample, so compensate the sample-rate change.
+    slot.stretch.setTransposeFactor (static_cast<float> (std::pow (2.0, semitones / 12.0) * asset.sampleRate() / outputRate));
+
+    // Zero-latency start: pre-roll so that the first output sample is the cue start.
+    const int seekLength = std::min (static_cast<int> (pool.seekL.size()),
+                                     slot.stretch.outputSeekLength (static_cast<float> (v.inputRate)));
+    readElasticInput (v, asset, pool.seekL.data(), pool.seekR.data(), seekLength);
+    float* in[2] { pool.seekL.data(), pool.seekR.data() };
+    slot.stretch.outputSeek (in, seekLength);
+    return true;
+}
+
+int VoiceEngine::readElasticInput (Voice& v, const AudioAsset& asset, float* left, float* right, int frames) noexcept
+{
+    const auto available = asset.framesAvailable();
+    const float* srcL = asset.channel (0);
+    const float* srcR = asset.channel (std::min (1, asset.numChannels() - 1));
+    const bool loopMode = isLoopMode (v.pb.mode);
+    const bool pingPong = loopMode && v.pb.loopDirection == LoopDirection::pingPong;
+    const auto loopLen = v.loopEnd - v.loopStart;
+    const double fadeFrames = static_cast<double> (v.pb.edgeFadeMs) * 0.001 * v.sourceRate;
+
+    auto sampleAt = [&] (const float* data, SamplePosition p) { return p >= 0 && p < available ? data[p] : 0.0f; };
+
+    for (int i = 0; i < frames; ++i)
+    {
+        if (v.inputEnded)
+        {
+            left[i] = right[i] = 0.0f;
+            continue;
+        }
+
+        auto p = static_cast<SamplePosition> (v.position);
+
+        if (loopMode)
+        {
+            if (! v.looping)
+                v.looping = v.direction > 0 ? p >= v.loopStart : p < v.loopEnd;
+
+            if (v.looping && loopLen > 0)
+            {
+                if (pingPong)
+                {
+                    if (v.direction > 0 && p >= v.loopEnd) { p = v.loopEnd - 2; v.direction = -1; }
+                    else if (v.direction < 0 && p < v.loopStart) { p = v.loopStart + 1; v.direction = 1; }
+                    p = std::clamp (p, v.loopStart, v.loopEnd - 1);
+                }
+                else if (v.direction > 0 && p >= v.loopEnd) p -= loopLen;
+                else if (v.direction < 0 && p < v.loopStart) p += loopLen;
+            }
+        }
+
+        const bool outside = p < v.range.start || p >= v.range.end;
+
+        if (outside && ! (loopMode && v.looping))
+        {
+            v.inputEnded = true;
+            left[i] = right[i] = 0.0f;
+            continue;
+        }
+
+        float l = sampleAt (srcL, p), r = sampleAt (srcR, p);
+
+        if (loopMode && ! pingPong && v.crossfade > 0)
+        {
+            double t = -1.0;
+            SamplePosition other = 0;
+
+            if (v.direction > 0 && p >= v.loopEnd - v.crossfade) { t = static_cast<double> (p - (v.loopEnd - v.crossfade)) / static_cast<double> (v.crossfade); other = p - loopLen; }
+            else if (v.direction < 0 && p < v.loopStart + v.crossfade) { t = static_cast<double> ((v.loopStart + v.crossfade) - p) / static_cast<double> (v.crossfade); other = p + loopLen; }
+
+            if (t >= 0.0)
+            {
+                const auto b = static_cast<float> (t), a = 1.0f - b;
+                l = a * l + b * sampleAt (srcL, other);
+                r = a * r + b * sampleAt (srcR, other);
+            }
+        }
+        else if (! loopMode && fadeFrames > 0.0)
+        {
+            const double remaining = v.direction > 0 ? static_cast<double> (v.range.end - p) : static_cast<double> (p - v.range.start + 1);
+            const auto g = static_cast<float> (std::min (1.0, remaining / fadeFrames));
+            l *= g;
+            r *= g;
+        }
+
+        left[i] = l;
+        right[i] = r;
+        v.position = static_cast<double> (p + v.direction);
+    }
+
+    return frames;
+}
+
+void VoiceEngine::renderElastic (Voice& v, const AudioAsset& asset, float* const* out, int numOut, int numSamples) noexcept
+{
+    auto& pool = *elasticPool;
+    auto& st = pool.slots[static_cast<size_t> (v.elastic)].stretch;
+
+    if (v.pb.timeMode == TimeMode::sync) // follow tempo changes
+        v.inputRate = std::clamp (v.sourceRate / outputRate / timeFactorFor (v.pb, v.range, v.sourceRate), 1.0 / 64.0, ElasticPool::maxInputRate);
+
+    // Wait for audio that is still being decoded.
+    if (! asset.isComplete())
+    {
+        const auto needed = static_cast<SamplePosition> (v.position + v.inputRate * numSamples) + st.inputLatency() + 1;
+        if (needed >= asset.framesAvailable())
+            return;
+    }
+
+    int done = 0;
+
+    while (done < numSamples && v.stage != Stage::idle)
+    {
+        const int n = std::min (ElasticPool::chunk, numSamples - done);
+        v.inputAccumulator += n * v.inputRate;
+        const int nIn = std::min (ElasticPool::maxInput, static_cast<int> (v.inputAccumulator));
+        v.inputAccumulator -= nIn;
+
+        readElasticInput (v, asset, pool.inL.data(), pool.inR.data(), nIn);
+        float* in[2] { pool.inL.data(), pool.inR.data() };
+        float* o[2] { pool.outL.data(), pool.outR.data() };
+        st.process (in, nIn, o, n);
+
+        if (v.inputEnded && v.tailRemaining < 0)
+            v.tailRemaining = st.outputLatency() + static_cast<int> (st.inputLatency() / v.inputRate) + n;
+
+        for (int i = 0; i < n; ++i)
+        {
+            if (v.tailRemaining == 0 || ! advanceEnvelope (v))
+            {
+                v.stage = Stage::idle;
+                break;
+            }
+
+            if (v.tailRemaining > 0)
+                --v.tailRemaining;
+
+            const float l = pool.outL[static_cast<size_t> (i)] * v.env, r = pool.outR[static_cast<size_t> (i)] * v.env;
+
+            if (numOut >= 2)
+            {
+                out[0][done + i] += l * v.gainL;
+                out[1][done + i] += r * v.gainR;
+            }
+            else
+            {
+                out[0][done + i] += 0.5f * (l * v.gainL + r * v.gainR);
+            }
+        }
+
+        done += n;
     }
 }
 
@@ -476,7 +731,15 @@ void VoiceEngine::render (const InstrumentSnapshot* snap, float* const* output, 
             if (asset == nullptr)
                 v.stage = Stage::idle; // source removed: its audio is gone, the voice cannot continue
             else if (numOut > 0 && numSamples > 0)
-                renderVoice (v, *asset, output, numOut, numSamples);
+            {
+                if (v.elastic >= 0)
+                    renderElastic (v, *asset, output, numOut, numSamples);
+                else
+                    renderVoice (v, *asset, output, numOut, numSamples);
+            }
+
+            if (v.stage == Stage::idle)
+                freeElastic (v);
         }
 
         cursorSource[i].store (v.stage != Stage::idle ? v.source.value : 0, std::memory_order_relaxed);

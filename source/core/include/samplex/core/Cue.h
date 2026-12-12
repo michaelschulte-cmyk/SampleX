@@ -44,6 +44,12 @@ enum class PlayMode : std::uint8_t
 enum class LoopDirection : std::uint8_t { forward, pingPong };
 
 /** Per-cue playback settings. Values are validated by sanitise(). */
+/** How a cue's pitch and length relate (Phase 8).
+    tape:    speed changes pitch and length together (classic sampler).
+    elastic: pitch and length are independent; length = original × stretch.
+    sync:    length follows the host tempo: the cue lasts syncBeats beats. */
+enum class TimeMode : std::uint8_t { tape, elastic, sync };
+
 struct CuePlayback
 {
     PlayMode mode = PlayMode::gate;
@@ -66,6 +72,9 @@ struct CuePlayback
     int chokeGroup = 0;             // 0 = none, 1 .. 16
     int midiNote = -1;              // -1 = not mapped, 0 .. 127
     int midiChannel = 0;            // 0 = any, 1 .. 16
+    TimeMode timeMode = TimeMode::tape;
+    float stretch = 1.0f;           // elastic: output length / original length, 0.25 .. 4
+    float syncBeats = 4.0f;         // sync: length in beats at the host tempo, 0.25 .. 64
 
     void sanitise() noexcept;
     friend bool operator== (const CuePlayback&, const CuePlayback&) = default;

@@ -541,6 +541,9 @@ TEST_CASE ("cues, sources and ids survive a project save and reload", "[plugin][
     pb.midiChannel = 10;
     pb.loopStart = 4000;
     pb.loopEnd = 8000;
+    pb.timeMode = core::TimeMode::sync;
+    pb.stretch = 1.5f;
+    pb.syncBeats = 8.0f;
     REQUIRE (p.setCuePlayback (*c3, pb));
 
     const auto state = saveState (p);

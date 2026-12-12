@@ -44,7 +44,7 @@ Referenzprodukten und historischen Samplern, Lizenzlage, Doku-Gerüst.
 - Heritage- und Midnight-Tokens, Bereiche A/B/C, Skalierung, HiDPI, 60 FPS.
 - **Gate**: GUI-Performance gemessen, kein Einfluss auf Audio; Abgleich mit Referenzbild.
 
-## Phase 8 – Elastic (Stretch/Pitch) und Host-Sync
+## Phase 8 – Elastic (Stretch/Pitch) und Host-Sync ✅ erste Stufe (Hörtests, Transienten-Modus und Phase-Lock offen)
 - Messumgebung: Dauer-, Pitch-, Transienten-, Phasigkeits-Metriken.
 - Kandidaten: Signalsmith Stretch, Bungee, Rubber Band (kommerziell), élastique (Angebot), eigene Ansätze.
 - Fit to Length, BPM-Sync, Half/Double-Time, per-Cue-Override.
