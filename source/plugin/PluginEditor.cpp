@@ -146,6 +146,12 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
             bankButtons[b].setToggleState (b == bank, juce::dontSendNotification);
     };
     pads.setBank (0);
+    pads.setKeys (PadGrid::keysFromString (preferences().getValue ("padKeys", PadGrid::keysToString (PadGrid::defaultKeys()))));
+    pads.onKeysChanged = [this]
+    {
+        preferences().setValue ("padKeys", PadGrid::keysToString (pads.getKeys()));
+        preferences().saveIfNeeded();
+    };
 
     outputKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 80, 18);
     outputKnob.setColour (juce::Slider::textBoxTextColourId, theme::textGraphite);
@@ -448,9 +454,10 @@ void SampleXEditor::paintContent (juce::Graphics& g)
     g.setColour (theme::textMuted);
     g.setFont (theme::label (13.0f, false));
     g.drawFittedText ("Pad 1 = note " + juce::String (36 + pads.getBank() * 16) + "\n"
-                      "Drag a selection or cue onto a pad to map it.\n"
-                      "Hold a key and click a cue to map that key.",
-                      hint.reduced (4, 0), juce::Justification::topLeft, 4);
+                      "Computer keys play the pads.\n"
+                      "Right-click a pad to change its key.\n"
+                      "Drag a selection or cue onto a pad to map it.",
+                      hint.reduced (4, 0), juce::Justification::topLeft, 5);
 
     // Output.
     g.setColour (theme::textGraphite);
@@ -479,13 +486,17 @@ bool SampleXEditor::keyPressed (const juce::KeyPress& key)
     if (cmd && (key.getKeyCode() == 'Y' || ch == 'y'))
         return processor.redo();
 
+    // Pads on the computer keyboard (and key assignment) come first, after Cmd shortcuts.
+    if (pads.handleKeyPress (key))
+        return true;
+
     if (key == juce::KeyPress::escapeKey && smartCutPanel.isOpen())
     {
         smartCutPanel.close();
         return true;
     }
 
-    if (! cmd && (ch == 'c' || key == juce::KeyPress::returnKey))
+    if (! cmd && key == juce::KeyPress::returnKey)
     {
         if (smartCutPanel.isOpen() && key == juce::KeyPress::returnKey)
         {
@@ -523,6 +534,8 @@ bool SampleXEditor::keyPressed (const juce::KeyPress& key)
 
 bool SampleXEditor::keyStateChanged (bool)
 {
+    pads.releaseLiftedKeys();
+
     if (auditionNote >= 0 && ! juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::spaceKey))
     {
         processor.padReleased (auditionNote);
@@ -592,6 +605,7 @@ void SampleXEditor::timerCallback()
 
     addCueButton.setEnabled (waveform.getSelection().has_value());
     smartCutPanel.poll();
+    pads.releaseLiftedKeys(); // also catches keys released while the window lost focus
     pads.updateLights();
 
     // Meters: fast attack, ~20 dB/s fall, 1 s peak hold decay.
@@ -675,7 +689,7 @@ juce::String SampleXEditor::describeSource() const
              << " (" << juce::String (static_cast<double> (cue->range.length()) / asset.sampleRate() * 1000.0, 1) << " ms)"
              << (cue->playback.midiNote >= 0 ? "   |   Note " + CuePanel::noteName (cue->playback.midiNote) : juce::String ("   |   No note"));
     else
-        info << "   |   Drag to select, then Add Cue (C). New cues are mapped from C1 (36) upwards.";
+        info << "   |   Drag to select, then Add Cue (Enter). New cues are mapped from C1 (36) upwards.";
 
     return info;
 }

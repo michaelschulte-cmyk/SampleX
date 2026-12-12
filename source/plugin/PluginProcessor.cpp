@@ -222,13 +222,58 @@ void SampleXProcessor::rebuildInstrument()
             snap->sources.push_back ({ ref.id, slot->asset });
 
     bool activeHasCues = false;
+    std::vector<core::CueId> heritageCues;
+
+    // Heritage: a cue with a ready print plays the print (record stage done offline); until
+    // then it plays dry. Positions and loops are mapped into print frames.
+    const auto playable = [this, &snap, &heritageCues] (const core::Cue& c) -> core::PlayableCue
+    {
+        core::PlayableCue pc;
+        pc.id = c.id;
+        pc.source = c.source;
+        pc.range = c.range;
+        pc.playback = c.playback;
+
+        if (! c.playback.heritage.isActive())
+            return pc;
+
+        heritageCues.push_back (c.id);
+        const auto* slot = sources.find (c.source);
+
+        if (slot == nullptr)
+            return pc;
+
+        const auto* print = heritagePrinter.get (c.id, slot->asset, c.range, c.playback.heritage);
+
+        if (print == nullptr)
+            return pc;
+
+        if (snap->findAsset (print->asset->id()) == nullptr)
+            snap->sources.push_back ({ print->asset->id(), print->asset });
+
+        const double fps = print->framesPerSourceFrame;
+        const auto toPrint = [&] (std::int64_t pos)
+        {
+            return pos < 0 ? std::int64_t { -1 } : static_cast<std::int64_t> (std::llround (static_cast<double> (pos - c.range.start) * fps));
+        };
+
+        pc.source = print->asset->id();
+        pc.range = { 0, print->asset->lengthInFrames() };
+        pc.playback.loopStart = toPrint (c.playback.loopStart);
+        pc.playback.loopEnd = toPrint (c.playback.loopEnd);
+        pc.heritagePrint = true;
+        pc.displaySource = c.source;
+        pc.displayOffset = static_cast<double> (c.range.start);
+        pc.displayScale = 1.0 / fps;
+        return pc;
+    };
 
     for (const auto& c : cues.cues())
     {
         if (snap->findAsset (c.source) == nullptr)
             continue; // source missing or still opening: the cue becomes playable on the next rebuild
 
-        snap->cues.push_back ({ c.id, c.source, c.range, c.playback });
+        snap->cues.push_back (playable (c));
         activeHasCues = activeHasCues || c.source == activeSource;
     }
 
@@ -253,9 +298,10 @@ void SampleXProcessor::rebuildInstrument()
     if (const auto* c = cues.find (chromaticCue); c != nullptr && snap->findAsset (c->source) != nullptr)
     {
         snap->hasChromatic = true;
-        snap->chromatic = { c->id, c->source, c->range, c->playback };
+        snap->chromatic = playable (*c);
     }
 
+    heritagePrinter.retain (heritageCues);
     instrument.publish (std::move (snap));
 }
 
@@ -339,6 +385,40 @@ bool SampleXProcessor::setCuePlayback (core::CueId id, const core::CuePlayback& 
     return true;
 }
 
+bool SampleXProcessor::setCueRange (core::CueId id, core::SourceRange range)
+{
+    const auto* cue = cues.find (id);
+
+    if (cue == nullptr || cue->locked || (cue->range.start == range.start && cue->range.end == range.end))
+        return false;
+
+    auto before = cues;
+    const auto old = cue->range;
+    auto pb = cue->playback;
+
+    if (! cues.setRange (id, range.start, range.end, sources.lengthOf (cue->source)))
+        return false;
+
+    // A move (same length) carries the loop points along.
+    if (old.length() == range.length())
+    {
+        const auto delta = range.start - old.start;
+        if (pb.loopStart >= 0) pb.loopStart += delta;
+        if (pb.loopEnd >= 0) pb.loopEnd += delta;
+        cues.setPlayback (id, pb);
+    }
+
+    if (gestureBefore)
+    {
+        rebuildInstrument();
+        ++revision;
+        return true;
+    }
+
+    commitCueChange (std::move (before), "Move cue");
+    return true;
+}
+
 void SampleXProcessor::beginCueEditGesture()
 {
     if (! gestureBefore)
@@ -354,7 +434,7 @@ void SampleXProcessor::endCueEditGesture()
     gestureBefore.reset();
 
     if (! (before == cues))
-        commitCueChange (std::move (before), "Edit cue playback");
+        commitCueChange (std::move (before), "Edit cue");
 }
 
 bool SampleXProcessor::undo()
@@ -740,6 +820,12 @@ void SampleXProcessor::pollBackgroundWork()
         rebuildInstrument(); // a source became playable (or failed)
         ++revision;
         refreshStateCache(); // fingerprints become known once files are opened
+    }
+
+    if (heritagePrinter.poll())
+    {
+        rebuildInstrument(); // a Heritage print is ready
+        ++revision;
     }
 
     handleNoteEvents();

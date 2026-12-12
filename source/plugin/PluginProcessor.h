@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "HeritagePrinter.h"
 #include "SourceManager.h"
 #include "StateSerializer.h"
 #include "samplex/core/Cue.h"
@@ -70,6 +71,10 @@ public:
     bool deleteCue (core::CueId id);
     bool toggleCueLock (core::CueId id);
     bool setCuePlayback (core::CueId id, const core::CuePlayback& playback);
+    /** Moves or resizes a cue (locked cues refuse). Inside a gesture (a drag) the change is
+        heard at once and committed as one undo step at the end. When the whole cue moves,
+        its loop points move with it. */
+    bool setCueRange (core::CueId id, core::SourceRange range);
 
     /** Groups continuous edits (a knob drag) into one undo step: changes between begin and
         end are heard immediately but committed once, at the end. */
@@ -123,6 +128,11 @@ public:
     [[nodiscard]] std::vector<core::SourceRange> smartCutSlices (core::SourceRange range, const std::vector<core::SamplePosition>& cuts, bool skipSilent) const;
     /** Last tempo the host reported, 0 if none. */
     [[nodiscard]] double getHostTempo() const noexcept { return hostTempo.load (std::memory_order_relaxed); }
+
+    // Heritage (Phase 10) ---------------------------------------------------------
+    /** True while the cue's print (record stage) is being rendered; it plays dry meanwhile. */
+    [[nodiscard]] bool isHeritageRendering (core::CueId id) const { return heritagePrinter.isRendering (id); }
+    [[nodiscard]] bool isHeritageBusy() const { return heritagePrinter.isBusy(); }
 
     /** Pads in the GUI. Velocity 0..1. */
     void padPressed (int note, float velocity);
@@ -229,6 +239,7 @@ private:
     std::atomic<float> cpuLoad { 0.0f }, peakL { 0.0f }, peakR { 0.0f };
     std::atomic<int> soundingVoices { 0 };
     std::atomic<double> hostTempo { 0.0 };
+    HeritagePrinter heritagePrinter;
     juce::SmoothedValue<float> gainSmoother { 1.0f };
     double currentSampleRate = 48000.0;
     float lastSavedOutputDb = 0.0f;

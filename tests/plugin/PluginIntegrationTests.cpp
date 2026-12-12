@@ -6,6 +6,7 @@
 
 #include "../../source/plugin/PluginProcessor.h"
 #include "../../source/plugin/WaveformView.h"
+#include "../../source/plugin/PadGrid.h"
 #include "../../source/plugin/PluginEditor.h"
 
 #include <cmath>
@@ -922,4 +923,121 @@ TEST_CASE ("editor shows the SmartCut panel and its preview", "[plugin][gui][sma
     ed->getSmartCutPanel().applyNow();
     CHECK_FALSE (ed->getSmartCutPanel().isOpen());
     CHECK (p.getCues().cues().size() == 8);
+}
+
+//==============================================================================
+TEST_CASE ("cues can be moved and resized after creation, one undo step per drag", "[plugin][cues]")
+{
+    Rig r ("move.wav");
+    const auto id = r.p.addCue ({ 1000, 3000 });
+    REQUIRE (id);
+    auto pb = r.p.getCues().find (*id)->playback;
+    pb.loopStart = 1500;
+    pb.loopEnd = 2500;
+    REQUIRE (r.p.setCuePlayback (*id, pb));
+
+    // A drag: many intermediate positions, one undo step.
+    r.p.beginCueEditGesture();
+    for (int step = 1; step <= 10; ++step)
+        r.p.setCueRange (*id, { 1000 + step * 100, 3000 + step * 100 });
+    r.p.endCueEditGesture();
+
+    const auto* c = r.p.getCues().find (*id);
+    CHECK (c->range.start == 2000);
+    CHECK (c->range.end == 4000);
+    CHECK (c->playback.loopStart == 2500); // loop moved with the cue
+    CHECK (c->playback.loopEnd == 3500);
+
+    CHECK (r.p.undo());
+    CHECK (r.p.getCues().find (*id)->range.start == 1000);
+    CHECK (r.p.redo());
+
+    // Resizing keeps loop points where they are.
+    REQUIRE (r.p.setCueRange (*id, { 2200, 4000 }));
+    CHECK (r.p.getCues().find (*id)->playback.loopStart == 2500);
+
+    // Locked cues do not move; invalid ranges are refused.
+    REQUIRE (r.p.toggleCueLock (*id));
+    CHECK_FALSE (r.p.setCueRange (*id, { 0, 500 }));
+    REQUIRE (r.p.toggleCueLock (*id));
+    CHECK_FALSE (r.p.setCueRange (*id, { 500, 500 }));
+}
+
+TEST_CASE ("computer keys play pads and can be reassigned", "[plugin][mapping][keys]")
+{
+    Rig r ("keys.wav");
+    const auto id = r.p.addCue ({ 1000, 20000 }); // first cue: note 36 = pad 1
+    REQUIRE (id);
+    REQUIRE (r.p.getCues().find (*id)->playback.midiNote == 36);
+
+    PadGrid pads (r.p);
+    CHECK (pads.getKeys()[0] == 'z');
+
+    CHECK (pads.handleKeyPress (juce::KeyPress ('z', {}, 'z')));
+    r.block();
+    CHECK (r.buffer.getMagnitude (0, 512) > 0.05f);
+
+    // Unknown keys and Cmd shortcuts are not taken.
+    CHECK_FALSE (pads.handleKeyPress (juce::KeyPress ('k', {}, 'k')));
+    CHECK_FALSE (pads.handleKeyPress (juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 'z')));
+
+    // Assign "k" to pad 1: it leaves its old key.
+    pads.beginKeyAssignment (0);
+    bool changed = false;
+    pads.onKeysChanged = [&changed] { changed = true; };
+    CHECK (pads.handleKeyPress (juce::KeyPress ('k', {}, 'k')));
+    CHECK (changed);
+    CHECK (pads.getKeys()[0] == 'k');
+
+    // A key used by another pad moves: assign "x" (pad 2) to pad 1.
+    pads.beginKeyAssignment (0);
+    pads.handleKeyPress (juce::KeyPress ('x', {}, 'x'));
+    CHECK (pads.getKeys()[0] == 'x');
+    CHECK (pads.getKeys()[1] == 0);
+
+    // Saved as text and read back; damaged text falls back to the default.
+    CHECK (PadGrid::keysFromString (PadGrid::keysToString (pads.getKeys())) == pads.getKeys());
+    CHECK (PadGrid::keysFromString ("nonsense") == PadGrid::defaultKeys());
+}
+
+TEST_CASE ("Heritage cues play their print and survive save and reload", "[plugin][heritage][state]")
+{
+    Rig r ("heritage.wav");
+    const auto id = r.p.addCue ({ 0, 24000 });
+    REQUIRE (id);
+    auto pb = r.p.getCues().find (*id)->playback;
+    pb.heritage = core::heritage::preset (core::HeritageModel::h1200);
+    pb.heritage.driveDb = 6.0f;
+    REQUIRE (r.p.setCuePlayback (*id, pb));
+
+    CHECK (r.p.isHeritageRendering (*id));
+    const auto deadline = juce::Time::getMillisecondCounter() + 10'000u;
+    while ((r.p.isHeritageBusy() || r.p.isHeritageRendering (*id)) && juce::Time::getMillisecondCounter() < deadline)
+    {
+        r.p.pollBackgroundWork();
+        std::this_thread::sleep_for (std::chrono::milliseconds (5));
+    }
+    CHECK_FALSE (r.p.isHeritageRendering (*id));
+
+    r.block ({ { 0, 36 } });
+    CHECK (r.buffer.getMagnitude (0, 512) > 0.01f);
+
+    // The cursor is reported in source frames of the original file.
+    bool cursorOnSource = false;
+    for (int i = 0; i < core::VoiceEngine::numSlots; ++i)
+        if (const auto cur = r.p.getVoices().getCursor (i); cur.position >= 0.0)
+            cursorOnSource = cur.source == r.p.getActiveSourceId().value && cur.position < 24000.0;
+    CHECK (cursorOnSource);
+
+    juce::MemoryBlock state;
+    r.p.getStateInformation (state);
+    SampleXProcessor q;
+    q.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    q.pollBackgroundWork();
+    REQUIRE (q.getCues().cues().size() == 1);
+    const auto& h = q.getCues().cues().front().playback.heritage;
+    CHECK (h.model == core::HeritageModel::h1200);
+    CHECK_THAT (h.rate, Catch::Matchers::WithinAbs (26040.0, 1e-6));
+    CHECK (h.dac == core::HeritageDac::dropSample);
+    CHECK_THAT (h.driveDb, Catch::Matchers::WithinAbs (6.0, 1e-6));
 }

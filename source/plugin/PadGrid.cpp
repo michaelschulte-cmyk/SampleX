@@ -6,7 +6,10 @@
 namespace samplex
 {
 
-PadGrid::PadGrid (SampleXProcessor& p) : processor (p) {}
+PadGrid::PadGrid (SampleXProcessor& p) : processor (p)
+{
+    keyHeldNote.fill (-1);
+}
 
 void PadGrid::setBank (int newBank)
 {
@@ -18,6 +21,138 @@ void PadGrid::setBank (int newBank)
 }
 
 void PadGrid::refresh() { repaint(); }
+
+PadGrid::KeyMap PadGrid::defaultKeys() noexcept
+{
+    // Same shape as the pads: bottom row = pads 1-4.
+    return { 'z', 'x', 'c', 'v', 'a', 's', 'd', 'f', 'q', 'w', 'e', 'r', '1', '2', '3', '4' };
+}
+
+juce::String PadGrid::keysToString (const KeyMap& map)
+{
+    juce::StringArray parts;
+    for (const auto k : map)
+        parts.add (juce::String (static_cast<int> (k)));
+    return parts.joinIntoString (",");
+}
+
+PadGrid::KeyMap PadGrid::keysFromString (const juce::String& text)
+{
+    const auto parts = juce::StringArray::fromTokens (text, ",", {});
+    if (parts.size() != 16)
+        return defaultKeys();
+
+    KeyMap map {};
+    for (int i = 0; i < 16; ++i)
+    {
+        const auto v = parts[i].getIntValue();
+        map[static_cast<size_t> (i)] = v > 32 && v < 0x10000 ? static_cast<juce::juce_wchar> (v) : 0;
+    }
+    return map;
+}
+
+void PadGrid::setKeys (const KeyMap& map)
+{
+    keys = map;
+    repaint();
+}
+
+namespace
+{
+    juce::juce_wchar keyCharOf (const juce::KeyPress& key)
+    {
+        auto c = key.getTextCharacter();
+        if (c <= 32)
+            c = static_cast<juce::juce_wchar> (key.getKeyCode());
+        if (c <= 32 || c >= 0x10000)
+            return 0;
+        return juce::CharacterFunctions::toLowerCase (c);
+    }
+
+    bool isCharDown (juce::juce_wchar c)
+    {
+        return juce::KeyPress::isKeyCurrentlyDown (static_cast<int> (c))
+            || juce::KeyPress::isKeyCurrentlyDown (static_cast<int> (juce::CharacterFunctions::toUpperCase (c)));
+    }
+}
+
+void PadGrid::beginKeyAssignment (int pad)
+{
+    assigningPad = pad;
+    repaint();
+}
+
+bool PadGrid::handleKeyPress (const juce::KeyPress& key)
+{
+    const auto mods = key.getModifiers();
+
+    if (assigningPad >= 0)
+    {
+        if (key == juce::KeyPress::escapeKey)
+        {
+            assigningPad = -1;
+            repaint();
+            return true;
+        }
+
+        if (const auto c = keyCharOf (key); c != 0 && ! mods.isCommandDown() && ! mods.isAltDown())
+        {
+            for (auto& k : keys)
+                if (k == c)
+                    k = 0; // one key plays one pad
+            keys[static_cast<size_t> (assigningPad)] = c;
+            assigningPad = -1;
+            repaint();
+            if (onKeysChanged)
+                onKeysChanged();
+        }
+        return true; // swallow everything while assigning
+    }
+
+    if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown())
+        return false;
+
+    const auto c = keyCharOf (key);
+    if (c == 0)
+        return false;
+
+    for (int pad = 0; pad < 16; ++pad)
+        if (keys[static_cast<size_t> (pad)] == c)
+        {
+            auto& held = keyHeldNote[static_cast<size_t> (pad)];
+            if (held >= 0)
+                return true; // auto-repeat while held
+
+            held = noteForPad (bank, pad);
+            processor.padPressed (held, 0.85f);
+            glow[static_cast<size_t> (pad)] = 1.0f;
+
+            for (const auto& cue : processor.getCues().cues())
+                if (cue.playback.midiNote == held)
+                {
+                    processor.selectCue (cue.id);
+                    break;
+                }
+
+            repaint (gridArea);
+            return true;
+        }
+
+    return false;
+}
+
+void PadGrid::releaseLiftedKeys()
+{
+    for (int pad = 0; pad < 16; ++pad)
+    {
+        auto& held = keyHeldNote[static_cast<size_t> (pad)];
+        if (held >= 0 && ! isCharDown (keys[static_cast<size_t> (pad)]))
+        {
+            processor.padReleased (held);
+            held = -1;
+        }
+    }
+}
 
 void PadGrid::updateLights()
 {
@@ -70,6 +205,7 @@ void PadGrid::paint (juce::Graphics& g)
     // The pad well.
     g.setColour (theme::panelWell);
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
+    static_assert (std::tuple_size_v<KeyMap> == 16);
 
     const auto selected = processor.getSelectedCue();
 
@@ -124,6 +260,28 @@ void PadGrid::paint (juce::Graphics& g)
         g.setFont (theme::label (12.0f, false));
         g.drawText ("PAD " + juce::String (pad + 1).paddedLeft ('0', 2) + ":", top, juce::Justification::centredLeft);
 
+        // Computer key of the pad (or the prompt while assigning), bottom right.
+        {
+            const auto k = keys[static_cast<size_t> (pad)];
+            const auto keyArea = juce::Rectangle<float> (r.getRight() - 8.0f - 30.0f - 28.0f, r.getY() + 5.0f, 22.0f, 14.0f);
+
+            if (pad == assigningPad)
+            {
+                g.setColour (theme::brandCopper);
+                g.drawRoundedRectangle (r.reduced (1.0f), 5.0f, 2.0f);
+                g.setFont (theme::label (11.5f));
+                g.drawText ("PRESS A KEY", r.reduced (8.0f, 5.0f).removeFromBottom (16.0f), juce::Justification::centredRight);
+            }
+            else if (k != 0)
+            {
+                g.setColour (theme::padText.withAlpha (0.35f));
+                g.drawRoundedRectangle (keyArea, 3.0f, 1.0f);
+                g.setColour (theme::padText.withAlpha (0.7f));
+                g.setFont (theme::value (11.0f));
+                g.drawText (juce::String::charToString (k).toUpperCase(), keyArea, juce::Justification::centred);
+            }
+        }
+
         if (mapped != nullptr)
         {
             // Cue tag in the cue colour (number, not only colour, for colour-blind users).
@@ -159,6 +317,40 @@ void PadGrid::paint (juce::Graphics& g)
 
 void PadGrid::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+    {
+        const int pad = padAt (e.getPosition());
+        if (pad < 0)
+            return;
+
+        const auto current = keys[static_cast<size_t> (pad)];
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("Pad " + juce::String (pad + 1));
+        menu.addItem (1, "Assign computer key..." + (current != 0 ? "  (now: " + juce::String::charToString (current).toUpperCase() + ")" : juce::String()));
+        menu.addItem (2, "Remove computer key", current != 0);
+        menu.addSeparator();
+        menu.addItem (3, "Reset all keys (1-4, Q-R, A-F, Z-V)");
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                            [safe = juce::Component::SafePointer<PadGrid> (this), pad] (int result)
+        {
+            if (safe == nullptr || result == 0)
+                return;
+            if (result == 1)
+                safe->beginKeyAssignment (pad);
+            else
+            {
+                if (result == 2)
+                    safe->keys[static_cast<size_t> (pad)] = 0;
+                else
+                    safe->keys = defaultKeys();
+                safe->repaint();
+                if (safe->onKeysChanged)
+                    safe->onKeysChanged();
+            }
+        });
+        return;
+    }
+
     pressedPad = padAt (e.getPosition());
 
     if (pressedPad < 0)

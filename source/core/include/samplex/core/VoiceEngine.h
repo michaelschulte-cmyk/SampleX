@@ -2,6 +2,7 @@
 
 #include "samplex/core/AudioAsset.h"
 #include "samplex/core/Cue.h"
+#include "samplex/core/Heritage.h"
 
 #include <array>
 #include <atomic>
@@ -19,6 +20,13 @@ struct PlayableCue
     AssetId source;
     SourceRange range;
     CuePlayback playback;
+
+    /** Heritage: when the cue plays a print (source is the print asset, range in print frames),
+        the playback stage applies the DAC and output filter, and cursors are reported in the
+        original source: position = displayOffset + printPosition * displayScale. */
+    bool heritagePrint = false;
+    AssetId displaySource;
+    double displayOffset = 0.0, displayScale = 1.0;
 };
 
 /** How notes are turned into cues.
@@ -162,6 +170,15 @@ private:
         double sourceRate = 48000.0;
         int tailRemaining = -1;       // output samples left after the input ended, -1 = running
         bool inputEnded = false;
+
+        // Heritage playback stage.
+        HeritageDac dac = HeritageDac::reconstruct;
+        double tickPhase = 0.0;       // DAC clock phase in ticks, [0, 1)
+        double tickStep = 1.0;        // DAC ticks per output sample
+        float heldL = 0.0f, heldR = 0.0f;
+        heritage::OutputFilter filter;
+        AssetId displaySource;
+        double displayOffset = 0.0, displayScale = 1.0;
     };
 
     [[nodiscard]] bool isSounding (const Voice& v) const noexcept { return v.stage != Stage::idle && v.stage != Stage::fade; }

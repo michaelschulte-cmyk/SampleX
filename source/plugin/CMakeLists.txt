@@ -30,6 +30,7 @@ target_sources(SampleX PRIVATE
     WaveformView.cpp
     CuePanel.cpp
     SmartCutPanel.cpp
+    HeritagePrinter.cpp
     PadGrid.cpp
     Theme.cpp
     LookAndFeel.cpp)

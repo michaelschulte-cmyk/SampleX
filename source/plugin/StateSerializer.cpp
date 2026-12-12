@@ -16,7 +16,10 @@ namespace ids
         velSens ("velocitySensitivity"), loopStart ("loopStart"), loopEnd ("loopEnd"), choke ("choke"),
         note ("note"), channel ("channel"), keyMode ("keyMode"), chromaticCue ("chromaticCue"),
         layerOnCollision ("layerOnCollision"), outputDb ("outputDb"),
-        timeMode ("timeMode"), stretch ("stretch"), syncBeats ("syncBeats");
+        timeMode ("timeMode"), stretch ("stretch"), syncBeats ("syncBeats"),
+        heritage ("Heritage"), hModel ("model"), hRate ("rate"), hBits ("bits"), hQuant ("quantizer"),
+        hInput ("inputFilter"), hDac ("dac"), hFilter ("filterHz"), hReso ("resonance"), hDrive ("driveDb"),
+        hRecPitch ("recordSemitones");
 }
 
 namespace
@@ -65,6 +68,24 @@ namespace
         t.setProperty (ids::timeMode, static_cast<int> (p.timeMode), nullptr);
         t.setProperty (ids::stretch, p.stretch, nullptr);
         t.setProperty (ids::syncBeats, p.syncBeats, nullptr);
+
+        if (p.heritage.isActive())
+        {
+            const auto& h = p.heritage;
+            juce::ValueTree ht (ids::heritage);
+            ht.setProperty (ids::hModel, static_cast<int> (h.model), nullptr);
+            ht.setProperty (ids::hRate, h.rate, nullptr);
+            ht.setProperty (ids::hBits, h.bits, nullptr);
+            ht.setProperty (ids::hQuant, static_cast<int> (h.quantizer), nullptr);
+            ht.setProperty (ids::hInput, static_cast<int> (h.inputFilter), nullptr);
+            ht.setProperty (ids::hDac, static_cast<int> (h.dac), nullptr);
+            ht.setProperty (ids::hFilter, h.outputFilterHz, nullptr);
+            ht.setProperty (ids::hReso, h.outputResonance, nullptr);
+            ht.setProperty (ids::hDrive, h.driveDb, nullptr);
+            ht.setProperty (ids::hRecPitch, h.recordSemitones, nullptr);
+            t.appendChild (ht, nullptr);
+        }
+
         return t;
     }
 
@@ -101,6 +122,28 @@ namespace
         p.timeMode = tm == 1 ? core::TimeMode::elastic : tm == 2 ? core::TimeMode::sync : core::TimeMode::tape;
         p.stretch = readFloat (t, ids::stretch, p.stretch);
         p.syncBeats = readFloat (t, ids::syncBeats, p.syncBeats);
+
+        if (const auto ht = t.getChildWithName (ids::heritage); ht.isValid())
+        {
+            auto& h = p.heritage;
+            const auto enumOf = [&ht] (const juce::Identifier& key, int max)
+            {
+                const auto v = readInt64 (ht, key, 0);
+                return static_cast<std::uint8_t> (v >= 0 && v <= max ? v : 0);
+            };
+            h.model = static_cast<core::HeritageModel> (enumOf (ids::hModel, static_cast<int> (core::HeritageModel::custom)));
+            h.quantizer = static_cast<core::HeritageQuantizer> (enumOf (ids::hQuant, 1));
+            h.inputFilter = static_cast<core::HeritageInputFilter> (enumOf (ids::hInput, 2));
+            h.dac = static_cast<core::HeritageDac> (enumOf (ids::hDac, 2));
+            const auto& rate = ht.getProperty (ids::hRate);
+            h.rate = rate.isDouble() || rate.isInt() || rate.isInt64() ? static_cast<double> (rate) : h.rate;
+            h.bits = static_cast<int> (juce::jlimit<juce::int64> (4, 16, readInt64 (ht, ids::hBits, 12)));
+            h.outputFilterHz = readFloat (ht, ids::hFilter, 0.0f);
+            h.outputResonance = readFloat (ht, ids::hReso, 0.0f);
+            h.driveDb = readFloat (ht, ids::hDrive, 0.0f);
+            h.recordSemitones = readFloat (ht, ids::hRecPitch, 0.0f);
+        }
+
         return p;
     }
 }
@@ -173,7 +216,7 @@ std::optional<ProjectState> fromValueTree (const juce::ValueTree& root)
         return state;
     }
 
-    if (version != 3 && version != currentVersion)
+    if (version != 3 && version != 4 && version != currentVersion)
         return state; // version 1 or unknown/newer: empty state, nothing is guessed
 
     std::map<std::uint64_t, juce::int64> sourceLengths;

@@ -18,7 +18,9 @@ class SampleXProcessor;
     - Drag in the waveform: select a range (becomes a cue with "Add Cue" / C / Enter).
     - Click a cue bar in the lanes above the waveform: select the cue. Holding the mouse on a
       cue bar and pressing a MIDI key maps that key to the cue (Method A).
-    - Drag a cue bar, or drag from inside the current selection, onto a pad (Method C).
+    - Drag a cue bar sideways: moves the cue. Drag its ends (in the lanes, or the selected cue's
+      start/end lines in the waveform): changes start or end. One undo step per drag.
+    - Drag a cue bar downwards (or Alt-drag), or drag from inside the selection, onto a pad (Method C).
     - Mouse wheel: zoom around the mouse. Shift + wheel / horizontal wheel / Shift + drag: scroll.
     - Overview strip: click or drag to jump. Double-click: whole file.
     - Accepts audio files by drag and drop (adds a new source, existing cues stay). */
@@ -37,6 +39,7 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void fileDragEnter (const juce::StringArray&, int, int) override;
@@ -54,7 +57,12 @@ public:
     static std::vector<int> assignLanes (const std::vector<const core::Cue*>& cuesSortedByStart);
 
 private:
-    enum class DragMode { none, select, scroll, overview, cueBar, moveSelection };
+    enum class DragMode { none, select, scroll, overview, cueBar, moveSelection, cueStart, cueEnd, cueMove };
+
+    /** Cue edge under the mouse: in the lanes any cue bar end, in the waveform the selected cue. */
+    struct EdgeHit { core::CueId id; bool start = true; };
+    [[nodiscard]] std::optional<EdgeHit> edgeAt (juce::Point<float>) const;
+    void beginCueEdit (core::CueId, DragMode, core::SamplePosition anchor);
 
     void startDragToPad (const juce::String& description, const juce::String& label);
 
@@ -78,6 +86,8 @@ private:
     DragMode dragMode = DragMode::none;
     std::optional<core::SourceRange> selection;
     core::CueId pressedCue;
+    core::CueId editCue;
+    core::SourceRange editOriginal;
     bool learnByHold = false;
 
     std::uint64_t lastRevision = ~0ull;

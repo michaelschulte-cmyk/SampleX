@@ -217,7 +217,7 @@ double VoiceEngine::positionOf (int channel, int note) const noexcept
         if (isSounding (v) && v.channel == channel && v.note == note && (newest == nullptr || v.age > newest->age))
             newest = &v;
 
-    return newest != nullptr ? newest->position : -1.0;
+    return newest != nullptr ? newest->displayOffset + newest->position * newest->displayScale : -1.0;
 }
 
 void VoiceEngine::startVoice (const InstrumentSnapshot& snap, const PlayableCue& cue, int channel, int note, float velocity, float extraSemitones) noexcept
@@ -288,6 +288,23 @@ void VoiceEngine::startVoice (const InstrumentSnapshot& snap, const PlayableCue&
     {
         v->gainL = level * std::min (1.0f, 1.0f - pb.pan); // balance for stereo sources
         v->gainR = level * std::min (1.0f, 1.0f + pb.pan);
+    }
+
+    // Heritage playback stage (only when the cue plays its print).
+    v->displaySource = cue.heritagePrint ? cue.displaySource : cue.source;
+    v->displayOffset = cue.heritagePrint ? cue.displayOffset : 0.0;
+    v->displayScale = cue.heritagePrint ? cue.displayScale : 1.0;
+
+    if (cue.heritagePrint)
+    {
+        v->dac = pb.heritage.dac;
+        // Fixed DAC clock (drop-sample): ticks follow the machine rate whatever the pitch.
+        // Variable clock: the clock follows the pitch, one tick per print frame.
+        v->tickStep = v->dac == HeritageDac::dropSample ? asset->sampleRate() / outputRate : v->increment;
+        v->tickPhase = std::nextafter (1.0, 0.0); // latch the first frame right at the start
+        v->heldL = v->heldR = 0.0f;
+        v->filter.setup (pb.heritage.outputFilterHz, pb.heritage.outputResonance, outputRate);
+        v->filter.s1[0] = v->filter.s1[1] = v->filter.s2[0] = v->filter.s2[1] = 0.0f;
     }
 
     // Elastic / sync: independent pitch and length. Without a free stretcher the voice plays
@@ -672,8 +689,50 @@ void VoiceEngine::renderVoice (Voice& v, const AudioAsset& asset, float* const* 
         }
 
         const double ratio = v.increment;
-        float l = SincInterpolator::read (left, available, v.position, ratio);
-        float r = srcCh > 1 ? SincInterpolator::read (right, available, v.position, ratio) : l;
+        float l = 0.0f, r = 0.0f;
+        const bool zoh = v.dac != HeritageDac::reconstruct;
+
+        if (! zoh)
+        {
+            l = SincInterpolator::read (left, available, v.position, ratio);
+            r = srcCh > 1 ? SincInterpolator::read (right, available, v.position, ratio) : l;
+        }
+        else
+        {
+            // DAC without reconstruction filter: a staircase at the DAC clock, each step holding
+            // the print sample at the read position (no interpolation). The staircase is
+            // integrated over the output sample (box filter), which keeps the images below
+            // the host Nyquist and attenuates, but does not remove, those above it.
+            const auto frameAt = [&] (const float* data, double pos)
+            {
+                const auto n = static_cast<SamplePosition> (std::floor (pos));
+                return n >= 0 && n < available ? data[n] : 0.0f;
+            };
+
+            double t = v.tickPhase;
+            const double end = t + v.tickStep;
+
+            while (true)
+            {
+                const double next = std::floor (t) + 1.0;
+                const double stop = std::min (next, end);
+                const auto w = static_cast<float> ((stop - t) / v.tickStep);
+                l += v.heldL * w;
+                r += v.heldR * w;
+
+                if (next >= end)
+                    break;
+
+                // New DAC tick inside this output sample: latch the frame at that moment.
+                const double phase = (next - v.tickPhase) / v.tickStep;
+                const double pos = v.position + phase * v.increment * v.direction;
+                v.heldL = frameAt (left, pos);
+                v.heldR = srcCh > 1 ? frameAt (right, pos) : v.heldL;
+                t = next;
+            }
+
+            v.tickPhase = end - std::floor (end);
+        }
 
         // Forward/backward loop crossfade towards the audio just before (or after) the loop.
         if (loopMode && ! pingPong && v.crossfade > 0)
@@ -699,7 +758,15 @@ void VoiceEngine::renderVoice (Voice& v, const AudioAsset& asset, float* const* 
                 const auto b = static_cast<float> (t), a = 1.0f - b;
                 l = a * l + b * SincInterpolator::read (left, available, other, ratio);
                 r = srcCh > 1 ? a * r + b * SincInterpolator::read (right, available, other, ratio) : l;
+                // (With a DAC staircase the crossfade partner is still read band-limited; it only
+                // lasts the crossfade time.)
             }
+        }
+
+        if (v.filter.active)
+        {
+            l = v.filter.process (0, l);
+            r = srcCh > 1 ? v.filter.process (1, r) : l;
         }
 
         const float g = v.env * edge;
@@ -742,8 +809,8 @@ void VoiceEngine::render (const InstrumentSnapshot* snap, float* const* output, 
                 freeElastic (v);
         }
 
-        cursorSource[i].store (v.stage != Stage::idle ? v.source.value : 0, std::memory_order_relaxed);
-        cursorPos[i].store (v.stage != Stage::idle ? v.position : -1.0, std::memory_order_relaxed);
+        cursorSource[i].store (v.stage != Stage::idle ? v.displaySource.value : 0, std::memory_order_relaxed);
+        cursorPos[i].store (v.stage != Stage::idle ? v.displayOffset + v.position * v.displayScale : -1.0, std::memory_order_relaxed);
     }
 }
 

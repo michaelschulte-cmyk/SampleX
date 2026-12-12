@@ -39,6 +39,22 @@ void CuePlayback::sanitise() noexcept
     if (static_cast<int> (timeMode) > static_cast<int> (TimeMode::sync)) timeMode = TimeMode::tape;
     stretch = clampFinite (stretch, 0.25f, 4.0f, 1.0f);
     syncBeats = clampFinite (syncBeats, 0.25f, 64.0f, 4.0f);
+    heritage.sanitise();
+}
+
+void HeritageDna::sanitise() noexcept
+{
+    if (static_cast<int> (model) > static_cast<int> (HeritageModel::custom)) model = HeritageModel::off;
+    if (static_cast<int> (quantizer) > static_cast<int> (HeritageQuantizer::nonlinear)) quantizer = HeritageQuantizer::linear;
+    if (static_cast<int> (inputFilter) > static_cast<int> (HeritageInputFilter::none)) inputFilter = HeritageInputFilter::ideal;
+    if (static_cast<int> (dac) > static_cast<int> (HeritageDac::variableClock)) dac = HeritageDac::reconstruct;
+    rate = std::isfinite (rate) ? std::clamp (rate, 4000.0, 48000.0) : 26040.0;
+    bits = std::clamp (bits, 4, 16);
+    outputFilterHz = clampFinite (outputFilterHz, 0.0f, 20000.0f, 0.0f);
+    if (outputFilterHz > 0.0f && outputFilterHz < 200.0f) outputFilterHz = 200.0f;
+    outputResonance = clampFinite (outputResonance, 0.0f, 1.0f, 0.0f);
+    driveDb = clampFinite (driveDb, 0.0f, 24.0f, 0.0f);
+    recordSemitones = clampFinite (recordSemitones, -24.0f, 24.0f, 0.0f);
 }
 
 std::optional<CueId> CueCollection::addCue (AssetId source, SamplePosition start, SamplePosition end,

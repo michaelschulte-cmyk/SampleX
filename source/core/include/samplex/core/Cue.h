@@ -50,6 +50,33 @@ enum class LoopDirection : std::uint8_t { forward, pingPong };
     sync:    length follows the host tempo: the cue lasts syncBeats beats. */
 enum class TimeMode : std::uint8_t { tape, elastic, sync };
 
+/** Heritage (Phase 10): a machine character applied to a cue. All models are "inspired by"
+    historic samplers from public documentation; no hardware was measured (HERITAGE_RESEARCH.md).
+    Record stage (offline print): drive -> record pitch -> input filter -> resample to the machine
+    rate -> quantise. Playback stage (per voice): DAC behaviour and output filter. */
+enum class HeritageModel : std::uint8_t { off, h60, h950, h1200, h3000, custom };
+enum class HeritageQuantizer : std::uint8_t { linear, nonlinear };      // nonlinear = companded (hypothesis)
+enum class HeritageInputFilter : std::uint8_t { ideal, butterworth, none };
+enum class HeritageDac : std::uint8_t { reconstruct, dropSample, variableClock };
+
+struct HeritageDna
+{
+    HeritageModel model = HeritageModel::off;
+    double rate = 26040.0;                  // machine sample rate, 4000 .. 48000 Hz
+    int bits = 12;                          // 4 .. 16
+    HeritageQuantizer quantizer = HeritageQuantizer::linear;
+    HeritageInputFilter inputFilter = HeritageInputFilter::ideal;
+    HeritageDac dac = HeritageDac::dropSample;
+    float outputFilterHz = 0.0f;            // 0 = off, else 200 .. 20000
+    float outputResonance = 0.0f;           // 0 .. 1
+    float driveDb = 0.0f;                   // 0 .. 24, input stage before the converter
+    float recordSemitones = 0.0f;           // -24 .. +24, pitch while "sampling" (45 RPM trick)
+
+    [[nodiscard]] bool isActive() const noexcept { return model != HeritageModel::off; }
+    void sanitise() noexcept;
+    friend bool operator== (const HeritageDna&, const HeritageDna&) = default;
+};
+
 struct CuePlayback
 {
     PlayMode mode = PlayMode::gate;
@@ -75,6 +102,7 @@ struct CuePlayback
     TimeMode timeMode = TimeMode::tape;
     float stretch = 1.0f;           // elastic: output length / original length, 0.25 .. 4
     float syncBeats = 4.0f;         // sync: length in beats at the host tempo, 0.25 .. 64
+    HeritageDna heritage;
 
     void sanitise() noexcept;
     friend bool operator== (const CuePlayback&, const CuePlayback&) = default;

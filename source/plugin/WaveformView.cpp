@@ -422,6 +422,67 @@ void WaveformView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseW
     repaint();
 }
 
+std::optional<WaveformView::EdgeHit> WaveformView::edgeAt (juce::Point<float> p) const
+{
+    constexpr float tolerance = 6.0f;
+
+    if (laneArea.contains (p.toInt()))
+    {
+        for (const auto& bar : cueBars)
+            if (bar.bounds.expanded (tolerance, 0.0f).contains (p))
+            {
+                const auto* c = processor.getCues().find (bar.id);
+                if (c == nullptr || c->locked || bar.bounds.getWidth() < 3.0f * tolerance)
+                    continue;
+                if (std::abs (p.x - bar.bounds.getX()) <= tolerance)
+                    return EdgeHit { bar.id, true };
+                if (std::abs (p.x - bar.bounds.getRight()) <= tolerance)
+                    return EdgeHit { bar.id, false };
+            }
+        return std::nullopt;
+    }
+
+    if (mainArea.contains (p.toInt()))
+        if (const auto* c = processor.getCues().find (processor.getSelectedCue());
+            c != nullptr && ! c->locked && c->source == processor.getActiveSourceId())
+        {
+            if (std::abs (p.x - positionToX (static_cast<double> (c->range.start))) <= tolerance)
+                return EdgeHit { c->id, true };
+            if (std::abs (p.x - positionToX (static_cast<double> (c->range.end))) <= tolerance)
+                return EdgeHit { c->id, false };
+        }
+
+    return std::nullopt;
+}
+
+void WaveformView::beginCueEdit (core::CueId id, DragMode mode, core::SamplePosition anchor)
+{
+    const auto* c = processor.getCues().find (id);
+    if (c == nullptr || c->locked)
+        return;
+
+    if (learnByHold)
+        processor.armLearn ({});
+    learnByHold = false;
+
+    editCue = id;
+    editOriginal = c->range;
+    dragAnchor = anchor;
+    dragMode = mode;
+    processor.selectCue (id);
+    processor.beginCueEditGesture();
+}
+
+void WaveformView::mouseMove (const juce::MouseEvent& e)
+{
+    if (edgeAt (e.position))
+        setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+    else if (laneArea.contains (e.getPosition()))
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+    else
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+}
+
 void WaveformView::mouseDown (const juce::MouseEvent& e)
 {
     dragMode = DragMode::none;
@@ -437,6 +498,14 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
         mouseDrag (e);
         return;
     }
+
+    if (! e.mods.isShiftDown())
+        if (const auto edge = edgeAt (e.position))
+        {
+            const auto* c = processor.getCues().find (edge->id);
+            beginCueEdit (edge->id, edge->start ? DragMode::cueStart : DragMode::cueEnd, edge->start ? c->range.start : c->range.end);
+            return;
+        }
 
     if (laneArea.contains (e.getPosition()))
     {
@@ -518,6 +587,19 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
             break;
         }
         case DragMode::cueBar:
+            // Sideways: move the cue. Downwards (towards the pads) or with Alt: drag onto a pad.
+            if (e.getDistanceFromDragStart() > 4 && ! e.mods.isAltDown()
+                && std::abs (e.getDistanceFromDragStartX()) >= std::abs (e.getDistanceFromDragStartY()))
+            {
+                const auto* c = processor.getCues().find (pressedCue);
+                if (c != nullptr && ! c->locked)
+                {
+                    beginCueEdit (pressedCue, DragMode::cueMove, xToPosition (static_cast<float> (e.getMouseDownX())));
+                    mouseDrag (e);
+                    return;
+                }
+            }
+
             if (e.getDistanceFromDragStart() > 6)
             {
                 if (learnByHold)
@@ -535,6 +617,27 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
                 startDragToPad ("sel:" + juce::String (selection->start) + ":" + juce::String (selection->end), "New cue");
             }
             return;
+        case DragMode::cueStart:
+        case DragMode::cueEnd:
+        case DragMode::cueMove:
+        {
+            const auto pos = juce::jlimit<core::SamplePosition> (0, len, xToPosition (static_cast<float> (e.x)));
+            auto r = editOriginal;
+
+            if (dragMode == DragMode::cueStart)
+                r.start = juce::jlimit<core::SamplePosition> (0, r.end - 1, pos);
+            else if (dragMode == DragMode::cueEnd)
+                r.end = juce::jlimit<core::SamplePosition> (r.start + 1, len, pos);
+            else
+            {
+                const auto start = juce::jlimit<core::SamplePosition> (0, len - editOriginal.length(), editOriginal.start + (pos - dragAnchor));
+                r = { start, start + editOriginal.length() };
+            }
+
+            processor.setCueRange (editCue, r);
+            repaint();
+            return;
+        }
         case DragMode::none:
             return;
     }
@@ -545,6 +648,9 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
 
 void WaveformView::mouseUp (const juce::MouseEvent&)
 {
+    if (dragMode == DragMode::cueStart || dragMode == DragMode::cueEnd || dragMode == DragMode::cueMove)
+        processor.endCueEditGesture(); // one undo step for the whole drag
+
     if (learnByHold && processor.getLearnTarget() == pressedCue)
         processor.armLearn ({}); // released without pressing a key
 

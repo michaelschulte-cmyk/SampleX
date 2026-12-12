@@ -2,6 +2,8 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <array>
+
 namespace samplex
 {
 
@@ -13,7 +15,9 @@ class SampleXProcessor;
     - Click a pad: plays its note (velocity from the click height) and selects its cue.
     - Drag a waveform selection onto a pad: new cue on that note (Method C).
     - Drag a cue bar onto a pad: maps the cue to that note.
-    - Pads light up on incoming MIDI notes. */
+    - Pads light up on incoming MIDI notes.
+    - Computer keyboard: every pad has a key (default 1-4 / Q-R / A-F / Z-V, laid out like the
+      pads, Z = pad 1). Right-click a pad to assign another key. Keys play the current bank. */
 class PadGrid final : public juce::Component,
                       public juce::DragAndDropTarget
 {
@@ -39,6 +43,24 @@ public:
     void setBank (int newBank);
     std::function<void (int)> onBankChanged;
 
+    // Computer keyboard ---------------------------------------------------------------
+    /** Lower-case key per pad, 0 = none. */
+    using KeyMap = std::array<juce::juce_wchar, 16>;
+    [[nodiscard]] static KeyMap defaultKeys() noexcept;
+    [[nodiscard]] static juce::String keysToString (const KeyMap&);
+    [[nodiscard]] static KeyMap keysFromString (const juce::String&);
+    [[nodiscard]] const KeyMap& getKeys() const noexcept { return keys; }
+    void setKeys (const KeyMap&);
+    std::function<void()> onKeysChanged;
+
+    /** Call from the editor's keyPressed. Plays a pad, or finishes a key assignment. */
+    bool handleKeyPress (const juce::KeyPress&);
+    /** Call from keyStateChanged and a timer: releases pads whose key is up. */
+    void releaseLiftedKeys();
+    /** Starts assigning the next key pressed to this pad (Esc cancels). */
+    void beginKeyAssignment (int pad);
+    [[nodiscard]] int getKeyAssignmentPad() const noexcept { return assigningPad; }
+
 private:
     [[nodiscard]] int padAt (juce::Point<int>) const;
     [[nodiscard]] juce::Rectangle<int> padBounds (int pad) const;
@@ -50,6 +72,9 @@ private:
     int pressedNote = -1;
     int dropPad = -1;
     std::array<float, 16> glow {};
+    KeyMap keys = defaultKeys();
+    std::array<int, 16> keyHeldNote {};   // note started by the key of each pad, -1 = none
+    int assigningPad = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PadGrid)
 };
