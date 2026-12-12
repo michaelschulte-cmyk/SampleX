@@ -29,7 +29,9 @@ target_sources(SampleX PRIVATE
     StateSerializer.cpp
     WaveformView.cpp
     CuePanel.cpp
-    PadGrid.cpp)
+    PadGrid.cpp
+    Theme.cpp
+    LookAndFeel.cpp)
 
 target_compile_definitions(SampleX PUBLIC
     JUCE_WEB_BROWSER=0
@@ -37,8 +39,18 @@ target_compile_definitions(SampleX PUBLIC
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_DISPLAY_SPLASH_SCREEN=0)
 
+juce_add_binary_data(SampleXBinaryData
+    NAMESPACE BinaryData
+    SOURCES
+        ${CMAKE_SOURCE_DIR}/resources/fonts/BarlowSemiCondensed-Medium.ttf
+        ${CMAKE_SOURCE_DIR}/resources/fonts/BarlowSemiCondensed-SemiBold.ttf
+        ${CMAKE_SOURCE_DIR}/resources/fonts/BarlowSemiCondensed-Bold.ttf
+        ${CMAKE_SOURCE_DIR}/resources/fonts/IBMPlexMono-Medium.ttf)
+set_target_properties(SampleXBinaryData PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 target_link_libraries(SampleX
     PRIVATE
+        SampleXBinaryData
         samplex::core
         juce::juce_audio_utils
         juce::juce_audio_formats

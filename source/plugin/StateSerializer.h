@@ -20,6 +20,7 @@ struct ProjectState
     core::KeyMode keyMode = core::KeyMode::slice;
     core::CueId chromaticCue;
     bool layerOnCollision = false; // false: mapping a used note takes it from the other cue
+    float outputDb = 0.0f;         // output parameter (Phase 7)
 };
 
 /** Versioned, validating (de)serialisation of ProjectState.

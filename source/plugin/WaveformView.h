@@ -81,6 +81,7 @@ private:
     std::uint64_t lastSource = 0;
     bool dragHover = false;
     std::vector<core::MinMax> scratch;
+    std::vector<juce::Colour> columnColour; // waveform colour per pixel column (cue colours)
 
     struct CueBar { core::CueId id; juce::Rectangle<float> bounds; };
     std::vector<CueBar> cueBars; // hit-testing, rebuilt on paint

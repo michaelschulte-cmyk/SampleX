@@ -37,13 +37,13 @@ public:
     [[nodiscard]] static int noteForPad (int bank, int pad) noexcept { return 36 + bank * 16 + pad; }
     [[nodiscard]] int getBank() const noexcept { return bank; }
     void setBank (int newBank);
+    std::function<void (int)> onBankChanged;
 
 private:
     [[nodiscard]] int padAt (juce::Point<int>) const;
     [[nodiscard]] juce::Rectangle<int> padBounds (int pad) const;
 
     SampleXProcessor& processor;
-    juce::TextButton bankButtons[4];
     juce::Rectangle<int> gridArea;
     int bank = 0;
     int pressedPad = -1;

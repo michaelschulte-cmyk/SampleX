@@ -9,9 +9,9 @@ namespace samplex
 
 class SampleXProcessor;
 
-/** Compact editor for the selected cue's playback settings (Phase 5).
+/** Parameter strip for the selected cue (design zone 3: under the waveform, dark).
     Every control writes through SampleXProcessor::setCuePlayback; knob drags are grouped
-    into one undo step. The full pad/inspector layout follows in Phase 7. */
+    into one undo step. Laid out for a 1248 × 128 area at 100 % scale. */
 class CuePanel final : public juce::Component
 {
 public:
@@ -29,23 +29,26 @@ private:
     struct Knob
     {
         juce::Slider slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
-        juce::Label label;
+        juce::String name;
+        juce::Rectangle<int> labelArea;
     };
 
-    void setupKnob (Knob&, const juce::String& name, double min, double max, double step, double def, const juce::String& suffix);
-    void setupCombo (juce::ComboBox&, juce::Label&, const juce::String& name);
+    void setupKnob (Knob&, const juce::String& name, double min, double max, double step, double def, const juce::String& suffix, bool big = false);
+    void setupCombo (juce::ComboBox&, const juce::String& name);
     void apply (const std::function<void (core::CuePlayback&)>& change);
+    [[nodiscard]] juce::String formatTime (core::SamplePosition) const;
 
     SampleXProcessor& processor;
     core::CueId shownCue;
     bool updating = false;
 
     juce::ComboBox modeBox, loopBox, chokeBox, noteBox, channelBox;
-    juce::Label modeLabel, loopLabel, chokeLabel, noteLabel, channelLabel;
+    std::vector<std::pair<juce::ComboBox*, juce::String>> comboLabels;
     juce::ToggleButton reverseButton { "Reverse" }, monoButton { "Mono" }, chromaticButton { "Chromatic" };
     juce::TextButton learnButton { "Learn" };
     Knob pitch, fine, gain, pan, attack, release, xfade, velocity;
-    juce::Label emptyHint;
+    juce::Rectangle<int> infoArea, pitchValueArea, fineValueArea;
+    std::vector<int> separators;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CuePanel)
 };

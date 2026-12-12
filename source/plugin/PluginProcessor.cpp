@@ -7,6 +7,11 @@ namespace samplex
 SampleXProcessor::SampleXProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
+    outputGain = new juce::AudioParameterFloat (juce::ParameterID { "output", 1 }, "Output",
+                                                juce::NormalisableRange<float> (-48.0f, 6.0f, 0.1f, 2.0f), 0.0f,
+                                                juce::AudioParameterFloatAttributes().withLabel ("dB"));
+    addParameter (outputGain);
+
     rebuildInstrument();
     refreshStateCache();
     startTimerHz (30);
@@ -20,7 +25,10 @@ SampleXProcessor::~SampleXProcessor()
 
 void SampleXProcessor::prepareToPlay (double sampleRate, int)
 {
+    currentSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
     voices.prepare (sampleRate);
+    gainSmoother.reset (currentSampleRate, 0.02);
+    gainSmoother.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (outputGain->get(), -48.0f));
 }
 
 void SampleXProcessor::releaseResources() {}
@@ -34,6 +42,7 @@ bool SampleXProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    const auto startTicks = juce::Time::getHighResolutionTicks();
     buffer.clear();
 
     const auto* snapshot = instrument.acquire();
@@ -123,6 +132,37 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     }
 
     renderUpTo (numSamples);
+
+    // Output gain (smoothed), meters, status.
+    gainSmoother.setTargetValue (juce::Decibels::decibelsToGain (outputGain->get(), -48.0f));
+
+    if (gainSmoother.isSmoothing())
+    {
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float gain = gainSmoother.getNextValue();
+            for (int ch = 0; ch < numChannels; ++ch)
+                out[ch][i] *= gain;
+        }
+    }
+    else if (std::abs (gainSmoother.getTargetValue() - 1.0f) > 1e-6f)
+    {
+        buffer.applyGain (0, numSamples, gainSmoother.getTargetValue());
+    }
+
+    if (numChannels > 0 && numSamples > 0)
+    {
+        const float l = buffer.getMagnitude (0, 0, numSamples);
+        const float r = numChannels > 1 ? buffer.getMagnitude (1, 0, numSamples) : l;
+        if (l > peakL.load (std::memory_order_relaxed)) peakL.store (l, std::memory_order_relaxed);
+        if (r > peakR.load (std::memory_order_relaxed)) peakR.store (r, std::memory_order_relaxed);
+
+        const double elapsed = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - startTicks);
+        const auto load = static_cast<float> (elapsed / (numSamples / currentSampleRate));
+        cpuLoad.store (cpuLoad.load (std::memory_order_relaxed) * 0.9f + load * 0.1f, std::memory_order_relaxed);
+    }
+
+    soundingVoices.store (voices.numSoundingVoices(), std::memory_order_relaxed);
     chopPlayhead.store (voices.positionOf (internalChannel, chopNote));
 
     if (startedChop)
@@ -532,6 +572,17 @@ void SampleXProcessor::handleNoteEvents()
         finishLiveChop();
 }
 
+juce::int64 SampleXProcessor::getSampleMemoryBytes() const
+{
+    juce::int64 total = 0;
+
+    for (const auto& slot : sources.slots())
+        if (slot->asset != nullptr)
+            total += slot->asset->lengthInFrames() * slot->asset->numChannels() * static_cast<juce::int64> (sizeof (float));
+
+    return total;
+}
+
 void SampleXProcessor::setKeyMode (core::KeyMode mode)
 {
     keyMode = mode;
@@ -582,6 +633,10 @@ void SampleXProcessor::pollBackgroundWork()
     }
 
     handleNoteEvents();
+
+    if (std::abs (outputGain->get() - lastSavedOutputDb) > 1e-4f)
+        refreshStateCache(); // automation or host change of the output parameter
+
     instrument.collectGarbage();
 }
 
@@ -594,6 +649,8 @@ void SampleXProcessor::refreshStateCache()
     state.keyMode = keyMode;
     state.chromaticCue = chromaticCue;
     state.layerOnCollision = layerOnCollision;
+    state.outputDb = outputGain->get();
+    lastSavedOutputDb = state.outputDb;
     auto block = StateSerializer::toBinary (state);
     std::scoped_lock lock (stateMutex);
     stateCache = std::move (block);
@@ -610,6 +667,7 @@ void SampleXProcessor::applyState (const ProjectState& state)
     keyMode = state.keyMode;
     chromaticCue = state.chromaticCue;
     layerOnCollision = state.layerOnCollision;
+    *outputGain = state.outputDb;
     armLearn ({});
 
     if (chopping)
@@ -627,6 +685,9 @@ void SampleXProcessor::applyState (const ProjectState& state)
 
 void SampleXProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
+    if (juce::MessageManager::existsAndIsCurrentThread() && std::abs (outputGain->get() - lastSavedOutputDb) > 1e-4f)
+        refreshStateCache();
+
     std::scoped_lock lock (stateMutex);
     destData = stateCache;
 }

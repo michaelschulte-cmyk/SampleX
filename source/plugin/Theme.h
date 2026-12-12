@@ -5,20 +5,44 @@
 namespace samplex::theme
 {
 
-// Provisional Heritage Edition tokens measured from design/reference_heritage_v1.jpeg.
-// Finalised (contrast, colour-vision checks) in Phase 7, see docs/DESIGN_SYSTEM.md.
-inline const juce::Colour chassisIvory { 0xffdbd8ce };
-inline const juce::Colour chassisShade { 0xffd1cdc1 };
-inline const juce::Colour panelGraphite { 0xff2e3336 };
-inline const juce::Colour displayLcd   { 0xff222a2d };
-inline const juce::Colour brandCopper  { 0xffb77f58 };
-inline const juce::Colour ledAmber     { 0xfff6e1a9 };
-inline const juce::Colour ledSage      { 0xffccf2c0 };
-inline const juce::Colour cueOrange    { 0xffd78148 };
-inline const juce::Colour cueSage      { 0xff8ca878 };
-inline const juce::Colour cueTeal      { 0xff6d9d9f };
-inline const juce::Colour cueRust      { 0xffc2775d };
-inline const juce::Colour textGraphite { 0xff2e3336 };
-inline const juce::Colour textOnDark   { 0xffd6d0c4 };
+/** Design tokens (docs/DESIGN_SYSTEM.md). Two editions with identical function:
+    Heritage (measured from design/reference_heritage_v1.jpeg) and Midnight (dark).
+
+    The active edition is an app-wide preference (like a host's own theme), so the token
+    variables below are shared by every SampleX window in the process and change together.
+    Only the message thread reads or writes them. */
+enum class Edition { heritage, midnight };
+
+struct Palette
+{
+    juce::Colour chassisIvory, chassisShade, chassisEdge, padIvory, padText,
+        panelGraphite, panelWell, displayLcd, panelLine,
+        brandCopper, ledAmber, ledSage, ledOff,
+        cueOrange, cueSage, cueTeal, cueRust,
+        meterGreen, meterAmber,
+        textGraphite, textMuted, textOnDark, textOnDarkMuted;
+};
+
+[[nodiscard]] const Palette& paletteFor (Edition) noexcept;
+
+void apply (Edition);
+[[nodiscard]] Edition current() noexcept;
+
+// Active tokens (set by apply()).
+inline juce::Colour chassisIvory, chassisShade, chassisEdge, padIvory, padText,
+    panelGraphite, panelWell, displayLcd, panelLine,
+    brandCopper, ledAmber, ledSage, ledOff,
+    cueOrange, cueSage, cueTeal, cueRust,
+    meterGreen, meterAmber,
+    textGraphite, textMuted, textOnDark, textOnDarkMuted;
+
+/** WCAG 2.x contrast ratio (1 … 21). */
+[[nodiscard]] double contrastRatio (juce::Colour a, juce::Colour b) noexcept;
+
+// Typography ------------------------------------------------------------------------
+/** Labels: Barlow Semi Condensed (SIL OFL, embedded). Values: IBM Plex Mono (SIL OFL). */
+[[nodiscard]] juce::Font label (float height, bool bold = true);
+[[nodiscard]] juce::Font value (float height);
+[[nodiscard]] juce::Font heading (float height); // Barlow Semi Condensed Bold, for the wordmark
 
 } // namespace samplex::theme

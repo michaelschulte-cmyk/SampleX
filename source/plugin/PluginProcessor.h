@@ -106,6 +106,20 @@ public:
         a key is held maps that key to the cue (Method B, "hold pad + click"). */
     [[nodiscard]] int getHeldNote() const noexcept { return heldNote; }
 
+    // Status for the display (any thread) -------------------------------------------
+    /** Share of the real-time budget used by processBlock, 0..1+ (smoothed, measured). */
+    [[nodiscard]] float getCpuLoad() const noexcept { return cpuLoad.load (std::memory_order_relaxed); }
+    [[nodiscard]] int getSoundingVoices() const noexcept { return soundingVoices.load (std::memory_order_relaxed); }
+    /** Peak output level per channel since the last call (linear). Message thread. */
+    [[nodiscard]] std::pair<float, float> takeOutputPeaks() noexcept
+    {
+        return { peakL.exchange (0.0f, std::memory_order_relaxed), peakR.exchange (0.0f, std::memory_order_relaxed) };
+    }
+    /** Memory held by decoded audio of all sources, in bytes. Message thread. */
+    [[nodiscard]] juce::int64 getSampleMemoryBytes() const;
+
+    juce::AudioParameterFloat* outputGain = nullptr; // dB, automatable
+
     void setKeyMode (core::KeyMode mode);
     [[nodiscard]] core::KeyMode getKeyMode() const noexcept { return keyMode; }
     void setChromaticCue (core::CueId id);
@@ -183,6 +197,12 @@ private:
     core::SpscQueue<NoteEvent, 1024> audioToGui;
     std::atomic<bool> learnArmed { false }, chopArmed { false }, chopStarted { false };
     std::atomic<double> chopPlayhead { -1.0 };
+
+    std::atomic<float> cpuLoad { 0.0f }, peakL { 0.0f }, peakR { 0.0f };
+    std::atomic<int> soundingVoices { 0 };
+    juce::SmoothedValue<float> gainSmoother { 1.0f };
+    double currentSampleRate = 48000.0;
+    float lastSavedOutputDb = 0.0f;
 
     std::mutex stateMutex;                         // guards the two members below; never used by the audio thread
     juce::MemoryBlock stateCache;                  // latest serialised state, readable from any thread

@@ -55,8 +55,11 @@ Geplant → In Entwicklung → Implementiert → Gebaut → Automatisch getestet
 | Format | CLAP (leere Hülle) | 2 | Gebaut (Linux) | clap-validator 0.4.1: 30 bestanden, 0 echte Fehler, 1 Validator-Absturz, 1 Warnung |
 | Format | Standalone (leere Hülle) | 2 | Gebaut | CI Linux, macOS, Windows |
 | Format | AAX | 14 | Geplant | – |
-| GUI | Heritage Edition | 7 | Geplant | – |
-| GUI | Midnight Edition | 7 | Geplant | – |
-| GUI | Skalierung/HiDPI/Resizable | 7 | Geplant | – |
+| GUI | Heritage Edition | 7 | Gebaut, Snapshot geprüft | tests/plugin [gui]; nicht in einer DAW gesehen |
+| GUI | Midnight Edition | 7 | Gebaut, Snapshot geprüft | tests/plugin [gui] |
+| GUI | Skalierung 75–200 %, Resizable, Vektor-Rendering | 7 | Automatisch getestet (Größe), Snapshots 75/200 % | tests/plugin [gui] |
+| GUI | Kontrast WCAG AA (Text) beider Editionen | 7 | Automatisch getestet | tests/plugin [design] |
+| Ausgabe | Output-Parameter (automatisierbar), Pegelanzeige, echte CPU/Speicher/Stimmen-Anzeige | 7 | Gebaut | pluginval |
+| Vertrieb | macOS-Installer (.pkg, Universal, unsigniert) | 7 | CI-Build | .github/workflows/ci.yml |
 
 Wettbewerbsvergleich: siehe docs/COMPETITIVE_ANALYSIS.md.

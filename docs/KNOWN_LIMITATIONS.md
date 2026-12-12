@@ -20,5 +20,10 @@ Status: Gerüst (angelegt Phase 1, ausgearbeitet in Phase 1).
 - Stem-Gewichte lizenzrechtlich ungeklärt.
 - Container ist nur Linux x64; macOS/AU/AAX auf Michaels Mac oder CI.
 - Kein Zugriff auf Vintage-Hardware und keine Lizenzen von Konkurrenzprodukten (Stand 2026-12-12).
-- clap-validator 0.4.1: Test `param-conversions` stürzt im Validator selbst ab (Division durch null bei 0 Parametern, meldet sich selbst als Validator-Bug). Erneut prüfen, sobald Parameter existieren.
+- clap-validator 0.4.1: Seit es den Output-Parameter gibt (Phase 7), läuft auch `param-conversions` durch (33 bestanden, 0 Fehler).
 - clap-validator Warnung `state-invalid-random`: JUCE `setStateInformation` kann kein Fehlschlagen melden; SampleX verwirft ungültige Daten, ohne abzustürzen.
+- Test-Installer für macOS ist nicht signiert/notarisiert (Michael: „erst mal unsigniert, später wenn das Plugin fertig ist“). macOS blockiert ihn beim ersten Öffnen, siehe packaging/macos/INSTALL_DE.md.
+- Kein Windows-Installer (Windows-Builds gibt es als CI-Artefakt, ohne Installer).
+- Panels „Heritage“ und „Flip“ aus dem Referenzbild fehlen bewusst, bis die Funktionen existieren. BPM/Key im Display fehlen, bis es eine Erkennung gibt.
+- Edition und Fenstergröße sind App-weite Einstellungen (alle SampleX-Fenster gleich), gespeichert unter ~/Library/Application Support/MZO Beatz/SampleX bzw. dem OS-Äquivalent.
+- GUI-Bildrate und GUI-Last in echten DAWs noch nicht gemessen.

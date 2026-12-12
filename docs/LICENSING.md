@@ -23,7 +23,7 @@ kommerziellen Release alle Punkte mit „PRÜFEN“ juristisch bestätigen lasse
 | BS-RoFormer/MDX23C-Gewichte | Trainiert auf MUSDB18 (nicht kommerziell) | – | ❌ nicht ausliefern, PRÜFEN |
 | ONNX Runtime | MIT | gratis | ✅ |
 | Catch2 | BSL-1.0 | gratis | ✅ |
-| Schriften | z. B. SIL OFL (Inter, IBM Plex, Barlow) | gratis | ✅ OFL-Schrift einbetten |
+| Schriften | Barlow Semi Condensed + IBM Plex Mono, SIL OFL 1.1 | gratis | ✅ eingebettet (Phase 7), Lizenztexte in resources/fonts/, unverändert (Reserved Font Name „Plex“ nicht berührt) |
 
 ## Details
 

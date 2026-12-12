@@ -3,7 +3,9 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "CuePanel.h"
+#include "LookAndFeel.h"
 #include "PadGrid.h"
+#include "Theme.h"
 #include "WaveformView.h"
 
 namespace samplex
@@ -11,46 +13,83 @@ namespace samplex
 
 class SampleXProcessor;
 
-/** Phase 6 editor: header, source selector, cue actions, the WaveX waveform, the cue playback panel and the pads.
-    Full layout per docs/DESIGN_SYSTEM.md follows in Phase 7.
+/** SampleX editor (Phase 7), laid out after design/reference_heritage_v1.jpeg:
+    header with wordmark and status display, dark waveform panel with toolbar and the cue
+    parameter strip, ivory performance zone with banks, pads and output.
 
-    Shortcuts (when the plug-in window has keyboard focus; buttons are the fallback,
-    since some hosts keep these keys for themselves):
+    Everything is drawn at a fixed design size (baseWidth × baseHeight) and scaled as a whole,
+    so the layout stays identical from 75 % to 200 %. Edition (Heritage/Midnight) and scale are
+    app-wide preferences, not part of the project.
+
+    Shortcuts (plug-in window focused; buttons are the fallback, hosts may keep keys):
     C / Enter = add cue from selection, Delete / Backspace = delete selected cue,
-    L = lock/unlock, Cmd/Ctrl+Z = undo, Shift+Cmd/Ctrl+Z or Cmd/Ctrl+Y = redo. */
+    L = lock/unlock, Left/Right = previous/next cue, Space = play the selected cue,
+    Cmd/Ctrl+Z = undo, Shift+Cmd/Ctrl+Z or Cmd/Ctrl+Y = redo. */
 class SampleXEditor final : public juce::AudioProcessorEditor,
                             public juce::DragAndDropContainer,
                             private juce::Timer
 {
 public:
+    static constexpr int baseWidth = 1280;
+    static constexpr int baseHeight = 820;
+
     explicit SampleXEditor (SampleXProcessor&);
-    ~SampleXEditor() override = default;
+    ~SampleXEditor() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool isKeyDown) override;
+
+    void setEdition (theme::Edition);
+    void setUiScale (float scale);
 
 private:
+    struct Content final : public juce::Component
+    {
+        explicit Content (SampleXEditor& e) : owner (e) {}
+        void paint (juce::Graphics& g) override { owner.paintContent (g); }
+        SampleXEditor& owner;
+    };
+
     void timerCallback() override;
+    void paintContent (juce::Graphics&);
+    void layoutContent();
     void openFileChooser (bool relink);
     void addCueFromSelection();
+    void selectNeighbourCue (int direction);
     void refreshControls();
+    void drawWordmark (juce::Graphics&, juce::Rectangle<float>);
+    void drawStatusDisplay (juce::Graphics&, juce::Rectangle<int>);
+    void drawMeter (juce::Graphics&, juce::Rectangle<int>, float level, float peakHold);
     [[nodiscard]] juce::String describeSource() const;
 
     SampleXProcessor& processor;
+    SampleXLookAndFeel lookAndFeel;
+    Content content { *this };
+    juce::TooltipWindow tooltips { this, 600 };
+
     WaveformView waveform;
     CuePanel cuePanel;
     PadGrid pads;
-    juce::TextButton chopButton { "Live Chop" };
-    juce::ComboBox keyModeBox;
+
+    juce::TextButton loadButton { "Load" }, prevSourceButton { "<" }, nextSourceButton { ">" },
+        relinkButton { "Relink..." }, addCueButton { "Add Cue" }, deleteButton { "Delete" }, lockButton { "Lock" },
+        undoButton { "Undo" }, redoButton { "Redo" }, chopButton { "Live Chop" },
+        heritageButton { "Heritage" }, midnightButton { "Midnight" };
+    juce::TextButton bankButtons[4];
+    juce::ComboBox sourceBox, keyModeBox, scaleBox;
     juce::ToggleButton layerButton { "Layer same note" };
-    juce::TextButton loadButton { "Load" }, relinkButton { "Relink..." }, addCueButton { "Add Cue" },
-        deleteButton { "Delete" }, lockButton { "Lock" }, undoButton { "Undo" }, redoButton { "Redo" };
-    juce::ComboBox sourceBox;
+    juce::Slider outputKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
+    std::unique_ptr<juce::SliderParameterAttachment> outputAttachment;
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::Rectangle<int> headerArea, infoArea;
+
+    juce::Rectangle<int> headerArea, statusArea, wavePanel, toolbarArea, infoArea, stripArea,
+        perfArea, bankArea, padArea, outputArea, meterArea;
     juce::String lastInfo;
     std::uint64_t lastRevision = ~0ull;
+    float meterL = 0.0f, meterR = 0.0f, holdL = 0.0f, holdR = 0.0f;
+    int auditionNote = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SampleXEditor)
 };

@@ -86,3 +86,21 @@ gedämpftes Amber. Wird in Phase 7 als zweites Token-Set definiert.
 ## 7. Vermeiden
 Übertriebener Skeuomorphismus, Abnutzungstexturen, starkes Glühen,
 Gaming-Ästhetik, übergroße Regler, dekorative Meter, Fake-Waveforms, DAW-Clutter.
+
+## 8. Umsetzung Phase 7 (2026-12-12)
+- Code: `source/plugin/Theme.*` (Tokens, Editionen, Kontrastfunktion), `LookAndFeel.*`, `PluginEditor.*`,
+  `CuePanel.*`, `PadGrid.*`, `WaveformView.*`.
+- Schriften eingebettet: Barlow Semi Condensed (Medium, SemiBold, Bold) für Labels und Wortmarke,
+  IBM Plex Mono Medium für Zahlenwerte. Beide SIL OFL 1.1.
+- Feste Design-Größe 1280 × 820, als Ganzes skaliert (75–200 %, festes Seitenverhältnis). Alles Vektor.
+- Zusätzliche Text-Tokens für Kontrast (WCAG AA ≥ 4,5:1, im Test geprüft, beide Editionen):
+  `textMuted` #545A5E auf Elfenbein, `textOnDarkMuted` #A9AAA5 auf Graphit, `padText` #2B2F31 auf Pad-Elfenbein.
+  Cue-Tags: dunkle Schrift (#222A2D) auf Cue-Farbe.
+- Waveform: Cue-Bereiche färben Hintergrund und Wellenform in der Cue-Farbe (wie die Slices im Bild),
+  der gewählte Cue liegt oben. Zusätzlich Nummern-Tags, damit Cues nicht nur über Farbe unterscheidbar sind.
+- Wortmarke: „SAMPLE“ in Barlow Bold plus ein selbst gezeichnetes Doppellinien-X in Kupfer.
+- Status-Display zeigt nur gemessene Werte: CPU-Anteil am Echtzeit-Budget, Speicher der dekodierten
+  Samples, klingende Stimmen, Samplerate.
+- Bewusst weggelassen bis die Funktionen existieren: Vintage-Character- und Flip-Panels, Stem-Mixer,
+  Note Repeat, Pad Mute/Solo, Limiter, BPM/Key.
+- Abweichung: Bänke A–D (statt A–H), weil 4 × 16 Pads die Noten 36–99 abdecken; mehr Bänke später.

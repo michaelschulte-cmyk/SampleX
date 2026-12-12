@@ -1,39 +1,20 @@
 #include "PadGrid.h"
 #include "PluginProcessor.h"
 #include "Theme.h"
+#include "CuePanel.h"
 
 namespace samplex
 {
 
-PadGrid::PadGrid (SampleXProcessor& p) : processor (p)
-{
-    const char* names[] = { "A", "B", "C", "D" };
-
-    for (int b = 0; b < 4; ++b)
-    {
-        auto& button = bankButtons[b];
-        button.setButtonText (names[b]);
-        button.setClickingTogglesState (false);
-        button.setWantsKeyboardFocus (false);
-        button.setColour (juce::TextButton::buttonColourId, theme::panelGraphite);
-        button.setColour (juce::TextButton::buttonOnColourId, theme::brandCopper);
-        button.setColour (juce::TextButton::textColourOffId, theme::textOnDark);
-        button.setColour (juce::TextButton::textColourOnId, theme::textOnDark);
-        button.onClick = [this, b] { setBank (b); };
-        addAndMakeVisible (button);
-    }
-
-    setBank (0);
-}
+PadGrid::PadGrid (SampleXProcessor& p) : processor (p) {}
 
 void PadGrid::setBank (int newBank)
 {
     bank = juce::jlimit (0, 3, newBank);
-
-    for (int b = 0; b < 4; ++b)
-        bankButtons[b].setToggleState (b == bank, juce::dontSendNotification);
-
     repaint();
+
+    if (onBankChanged)
+        onBankChanged (bank);
 }
 
 void PadGrid::refresh() { repaint(); }
@@ -62,24 +43,17 @@ void PadGrid::updateLights()
 
 void PadGrid::resized()
 {
-    auto area = getLocalBounds();
-    auto top = area.removeFromTop (24);
-    const int w = top.getWidth() / 4;
-
-    for (auto& b : bankButtons)
-        b.setBounds (top.removeFromLeft (w).reduced (2, 0));
-
-    area.removeFromTop (6);
-    const int side = juce::jmin (area.getWidth(), area.getHeight());
-    gridArea = area.withSizeKeepingCentre (side, side);
+    gridArea = getLocalBounds().reduced (10);
 }
 
 juce::Rectangle<int> PadGrid::padBounds (int pad) const
 {
     const int col = pad % 4;
     const int row = 3 - pad / 4; // pad 1 bottom left
-    const int cell = gridArea.getWidth() / 4;
-    return juce::Rectangle<int> (gridArea.getX() + col * cell, gridArea.getY() + row * cell, cell, cell).reduced (3);
+    const float cw = static_cast<float> (gridArea.getWidth()) / 4.0f;
+    const float ch = static_cast<float> (gridArea.getHeight()) / 4.0f;
+    return juce::Rectangle<float> (static_cast<float> (gridArea.getX()) + col * cw, static_cast<float> (gridArea.getY()) + row * ch, cw, ch)
+               .reduced (5.0f, 4.0f).toNearestInt();
 }
 
 int PadGrid::padAt (juce::Point<int> p) const
@@ -93,11 +67,15 @@ int PadGrid::padAt (juce::Point<int> p) const
 
 void PadGrid::paint (juce::Graphics& g)
 {
+    // The pad well.
+    g.setColour (theme::panelWell);
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
+
     const auto selected = processor.getSelectedCue();
 
     for (int pad = 0; pad < 16; ++pad)
     {
-        const auto r = padBounds (pad).toFloat();
+        auto r = padBounds (pad).toFloat();
         const int note = noteForPad (bank, pad);
         const core::Cue* mapped = nullptr;
         int layers = 0;
@@ -110,44 +88,72 @@ void PadGrid::paint (juce::Graphics& g)
                 ++layers;
             }
 
-        g.setColour (theme::panelGraphite);
-        g.fillRoundedRectangle (r, 5.0f);
+        const bool pressed = pad == pressedPad;
+        const float glowAmount = glow[static_cast<size_t> (pad)];
 
-        if (mapped != nullptr)
+        // Selection / drop / hit halo (restrained, like the reference's active pad).
+        if (pad == dropPad || glowAmount > 0.0f || (mapped != nullptr && mapped->id == selected))
         {
-            g.setColour (juce::Colour (mapped->colourArgb).withAlpha (0.85f));
-            g.fillRoundedRectangle (r.withTrimmedTop (r.getHeight() - 6.0f), 3.0f);
+            const auto halo = pad == dropPad ? theme::brandCopper : theme::ledAmber;
+            const float a = pad == dropPad ? 1.0f : juce::jmax (glowAmount, mapped != nullptr && mapped->id == selected ? 0.55f : 0.0f);
+            g.setColour (halo.withAlpha (0.9f * a));
+            g.drawRoundedRectangle (r.expanded (2.0f), 6.0f, 2.0f);
         }
 
-        if (const auto glowAmount = glow[static_cast<size_t> (pad)]; glowAmount > 0.0f)
+        // Pad body: ivory, soft vertical light, shadow; pressed pads sit lower.
+        g.setColour (juce::Colours::black.withAlpha (0.45f));
+        g.fillRoundedRectangle (r.translated (0.0f, pressed ? 0.5f : 2.0f), 5.0f);
+
+        if (pressed)
+            r = r.translated (0.0f, 1.5f);
+
+        const auto body = mapped != nullptr ? theme::padIvory : theme::padIvory.interpolatedWith (theme::panelWell, 0.35f);
+        g.setGradientFill (juce::ColourGradient (body.brighter (0.06f), r.getX(), r.getY(), body.darker (0.08f), r.getX(), r.getBottom(), false));
+        g.fillRoundedRectangle (r, 5.0f);
+
+        if (glowAmount > 0.0f)
         {
-            g.setColour (theme::ledAmber.withAlpha (0.55f * glowAmount));
+            g.setColour (theme::ledAmber.withAlpha (0.35f * glowAmount));
             g.fillRoundedRectangle (r, 5.0f);
         }
 
-        if (pad == dropPad || pad == pressedPad)
-        {
-            g.setColour (theme::brandCopper);
-            g.drawRoundedRectangle (r.reduced (1.0f), 5.0f, 2.0f);
-        }
-        else if (mapped != nullptr && mapped->id == selected)
-        {
-            g.setColour (theme::ledAmber);
-            g.drawRoundedRectangle (r.reduced (1.0f), 5.0f, 1.5f);
-        }
+        auto content = r.reduced (8.0f, 5.0f);
+        auto top = content.removeFromTop (14.0f);
 
-        auto text = r.reduced (6.0f, 4.0f);
-        g.setColour (theme::textOnDark.withAlpha (0.6f));
-        g.setFont (juce::FontOptions (10.0f));
-        g.drawText (juce::String::charToString (static_cast<juce::juce_wchar> ('A' + bank)) + juce::String (pad + 1).paddedLeft ('0', 2),
-                    text.removeFromTop (12.0f), juce::Justification::topLeft);
-
-        g.setColour (theme::textOnDark);
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        g.setColour (theme::padText.withAlpha (0.75f));
+        g.setFont (theme::label (12.0f, false));
+        g.drawText ("PAD " + juce::String (pad + 1).paddedLeft ('0', 2) + ":", top, juce::Justification::centredLeft);
 
         if (mapped != nullptr)
-            g.drawText ("Cue " + juce::String (mapped->id.value) + (layers > 1 ? " +" + juce::String (layers - 1) : juce::String()),
-                        text, juce::Justification::centred);
+        {
+            // Cue tag in the cue colour (number, not only colour, for colour-blind users).
+            const auto colour = juce::Colour (mapped->colourArgb);
+            auto tag = top.removeFromRight (30.0f);
+            g.setColour (colour);
+            g.fillRoundedRectangle (tag, 2.5f);
+            g.setColour (theme::displayLcd);
+            g.setFont (theme::label (11.5f));
+            g.drawText ("C" + juce::String (mapped->id.value).paddedLeft ('0', 2), tag, juce::Justification::centred);
+
+            g.setColour (theme::padText);
+            g.setFont (theme::label (15.0f));
+            const auto name = mapped->name.empty() ? "CUE " + juce::String (mapped->id.value) : juce::String (mapped->name).toUpperCase();
+            g.drawText (name + (layers > 1 ? "  +" + juce::String (layers - 1) : juce::String()),
+                        content.removeFromTop (18.0f), juce::Justification::centredLeft, true);
+
+            // Colour bar.
+            auto bar = content.removeFromBottom (5.0f);
+            g.setColour (theme::padText.withAlpha (0.15f));
+            g.fillRoundedRectangle (bar, 2.0f);
+            g.setColour (colour);
+            g.fillRoundedRectangle (bar, 2.0f);
+        }
+        else
+        {
+            g.setColour (theme::padText.withAlpha (0.45f));
+            g.setFont (theme::label (13.0f, false));
+            g.drawText (CuePanel::noteName (note), content, juce::Justification::centredLeft, true);
+        }
     }
 }
 

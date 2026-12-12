@@ -6,6 +6,7 @@
 
 #include "../../source/plugin/PluginProcessor.h"
 #include "../../source/plugin/WaveformView.h"
+#include "../../source/plugin/PluginEditor.h"
 
 #include <cmath>
 #include <map>
@@ -455,7 +456,7 @@ TEST_CASE ("editor renders the real waveform", "[plugin][gui]")
     p.selectCue (*sel);
 
     std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
-    editor->setSize (1280, 720);
+    editor->setSize (SampleXEditor::baseWidth, SampleXEditor::baseHeight);
     auto image = editor->createComponentSnapshot (editor->getLocalBounds());
     CHECK (image.isValid());
 
@@ -465,6 +466,31 @@ TEST_CASE ("editor renders the real waveform", "[plugin][gui]")
         out.deleteFile();
         juce::FileOutputStream stream (out);
         juce::PNGImageFormat().writeImageToStream (image, stream);
+
+        // Midnight edition and 75 % / 200 % scale, for review. Restores the preference afterwards.
+        auto* ed = dynamic_cast<SampleXEditor*> (editor.get());
+        REQUIRE (ed != nullptr);
+        const auto previous = theme::current();
+        ed->setEdition (theme::Edition::midnight);
+        auto dark = editor->createComponentSnapshot (editor->getLocalBounds());
+        juce::File darkOut (outPath.replace (".png", "-midnight.png"));
+        darkOut.deleteFile();
+        juce::FileOutputStream darkStream (darkOut);
+        juce::PNGImageFormat().writeImageToStream (dark, darkStream);
+        ed->setEdition (previous);
+
+        for (const float scale : { 0.75f, 2.0f })
+        {
+            ed->setUiScale (scale);
+            CHECK (editor->getWidth() == juce::roundToInt (SampleXEditor::baseWidth * scale));
+            auto scaled = editor->createComponentSnapshot (editor->getLocalBounds());
+            juce::File scaledOut (outPath.replace (".png", "-" + juce::String (juce::roundToInt (scale * 100)) + ".png"));
+            scaledOut.deleteFile();
+            juce::FileOutputStream scaledStream (scaledOut);
+            juce::PNGImageFormat().writeImageToStream (scaled, scaledStream);
+        }
+
+        ed->setUiScale (1.0f);
     }
 }
 
@@ -732,6 +758,23 @@ TEST_CASE ("state parser survives fuzzed input", "[plugin][state][fuzz]")
         const auto bin = StateSerializer::toBinary (*parsed);
         p.setStateInformation (bin.getData(), static_cast<int> (bin.getSize()));
         p.pollBackgroundWork();
+    }
+}
+
+TEST_CASE ("text colours meet WCAG AA contrast in both editions", "[plugin][gui][design]")
+{
+    for (const auto edition : { theme::Edition::heritage, theme::Edition::midnight })
+    {
+        const auto& p = theme::paletteFor (edition);
+        INFO ("edition " << static_cast<int> (edition));
+        CHECK (theme::contrastRatio (p.textGraphite, p.chassisIvory) >= 4.5);
+        CHECK (theme::contrastRatio (p.textMuted, p.chassisIvory) >= 4.5);
+        CHECK (theme::contrastRatio (p.textOnDark, p.panelGraphite) >= 4.5);
+        CHECK (theme::contrastRatio (p.textOnDark, p.displayLcd) >= 4.5);
+        CHECK (theme::contrastRatio (p.textOnDarkMuted, p.panelGraphite) >= 4.5);
+        CHECK (theme::contrastRatio (p.padText, p.padIvory) >= 4.5);
+        CHECK (theme::contrastRatio (p.displayLcd, p.cueTeal) >= 4.5); // cue tags: dark text on cue colour
+        CHECK (theme::contrastRatio (p.displayLcd, p.cueSage) >= 4.5);
     }
 }
 

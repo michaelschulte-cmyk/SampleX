@@ -104,7 +104,7 @@ void WaveformView::paint (juce::Graphics& g)
     g.setColour (theme::displayLcd);
     g.fillRoundedRectangle (mainArea.toFloat(), 6.0f);
     g.fillRoundedRectangle (overviewArea.toFloat(), 4.0f);
-    g.setColour (theme::displayLcd.withAlpha (0.12f));
+    g.setColour (theme::panelWell);
     g.fillRoundedRectangle (laneArea.toFloat(), 4.0f);
 
     const auto* slot = processor.getActiveSlot();
@@ -113,7 +113,7 @@ void WaveformView::paint (juce::Graphics& g)
     if (slot == nullptr || slot->asset == nullptr || slot->peaks == nullptr)
     {
         g.setColour (theme::textOnDark);
-        g.setFont (juce::FontOptions (16.0f));
+        g.setFont (theme::label (18.0f, false));
         const auto msg = slot == nullptr ? juce::String ("Drop an audio file here or click Load")
                        : slot->message.isNotEmpty() ? slot->message
                                                     : juce::String ("Opening file...");
@@ -134,16 +134,38 @@ void WaveformView::paint (juce::Graphics& g)
         clampView();
         const core::SourceRange range { viewStart, viewStart + viewLength };
 
-        // Selected cue and current selection as translucent regions behind the waveform.
-        if (const auto* cue = processor.getCues().find (processor.getSelectedCue()))
+        // Cue regions tint the background and colour the waveform (as in the design reference).
+        // Where cues overlap, the selected cue wins, otherwise the later start.
+        columnColour.assign (static_cast<size_t> (mainArea.getWidth()), theme::textOnDark.withAlpha (0.85f));
         {
-            const auto x0 = juce::jmax (static_cast<float> (mainArea.getX()), positionToX (static_cast<double> (cue->range.start)));
-            const auto x1 = juce::jmin (static_cast<float> (mainArea.getRight()), positionToX (static_cast<double> (cue->range.end)));
+            std::vector<const core::Cue*> ordered;
+            for (const auto& c : processor.getCues().cues())
+                if (c.source == slot->ref.id)
+                    ordered.push_back (&c);
 
-            if (x1 > x0)
+            const auto selectedId = processor.getSelectedCue();
+            std::stable_sort (ordered.begin(), ordered.end(), [selectedId] (const core::Cue* a, const core::Cue* b)
             {
-                g.setColour (juce::Colour (cue->colourArgb).withAlpha (0.18f));
+                const bool sa = a->id == selectedId, sb = b->id == selectedId;
+                return sa != sb ? sb : a->range.start < b->range.start;
+            });
+
+            for (const auto* c : ordered)
+            {
+                const auto x0 = juce::jmax (static_cast<float> (mainArea.getX()), positionToX (static_cast<double> (c->range.start)));
+                const auto x1 = juce::jmin (static_cast<float> (mainArea.getRight()), positionToX (static_cast<double> (c->range.end)));
+
+                if (x1 <= x0)
+                    continue;
+
+                const auto colour = juce::Colour (c->colourArgb);
+                g.setColour (colour.withAlpha (c->id == selectedId ? 0.26f : 0.13f));
                 g.fillRect (x0, static_cast<float> (mainArea.getY()), x1 - x0, static_cast<float> (mainArea.getHeight()));
+
+                const int c0 = juce::jlimit (0, mainArea.getWidth(), static_cast<int> (x0) - mainArea.getX());
+                const int c1 = juce::jlimit (0, mainArea.getWidth(), static_cast<int> (std::ceil (x1)) - mainArea.getX());
+                for (int x = c0; x < c1; ++x)
+                    columnColour[static_cast<size_t> (x)] = colour.brighter (0.15f);
             }
         }
 
@@ -187,7 +209,7 @@ void WaveformView::paint (juce::Graphics& g)
 
         drawOverview (g, overviewArea);
 
-        g.setFont (juce::FontOptions (13.0f));
+        g.setFont (theme::label (14.0f, false));
 
         if (! asset.isComplete())
         {
@@ -224,7 +246,7 @@ void WaveformView::drawCues (juce::Graphics& g)
     });
 
     const auto lanes = assignLanes (visible);
-    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    g.setFont (theme::label (12.0f));
 
     for (size_t i = 0; i < visible.size(); ++i)
     {
@@ -302,9 +324,17 @@ void WaveformView::drawChannel (juce::Graphics& g, juce::Rectangle<int> lane, in
 
     cache.query (channel, range, width, scratch);
     g.setColour (colour);
+    const bool tinted = columnColour.size() == static_cast<size_t> (width) && lane.getX() == mainArea.getX();
+    juce::Colour last = colour;
 
     for (int x = 0; x < width; ++x)
     {
+        if (tinted && columnColour[static_cast<size_t> (x)] != last)
+        {
+            last = columnColour[static_cast<size_t> (x)];
+            g.setColour (last);
+        }
+
         const auto& m = scratch[static_cast<size_t> (x)];
         const float top = mid - juce::jlimit (-1.0f, 1.0f, m.max) * half;
         const float bottom = mid - juce::jlimit (-1.0f, 1.0f, m.min) * half;
@@ -510,7 +540,7 @@ void WaveformView::startDragToPad (const juce::String& description, const juce::
         g.setColour (theme::brandCopper.withAlpha (0.9f));
         g.fillRoundedRectangle (image.getBounds().toFloat(), 4.0f);
         g.setColour (theme::textOnDark);
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.setFont (theme::label (14.0f));
         g.drawText (label, image.getBounds(), juce::Justification::centred);
     }
 

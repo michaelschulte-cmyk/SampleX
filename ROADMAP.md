@@ -40,7 +40,7 @@ Referenzprodukten und historischen Samplern, Lizenzlage, Doku-Gerüst.
 - Kollisionsverhalten, Slice/Chromatic/Hybrid/Layer-Modus, MIDI Learn, Banken.
 - **Gate**: Cue erstellen + mappen = 1 Geste + 1 Note; Usability-Messung.
 
-## Phase 7 – GUI nach Design-System
+## Phase 7 – GUI nach Design-System ✅ (GUI-Performance in DAW noch nicht gemessen)
 - Heritage- und Midnight-Tokens, Bereiche A/B/C, Skalierung, HiDPI, 60 FPS.
 - **Gate**: GUI-Performance gemessen, kein Einfluss auf Audio; Abgleich mit Referenzbild.
 

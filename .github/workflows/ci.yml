@@ -10,6 +10,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write  # publish the macOS test installer as a pre-release
+
 jobs:
   build:
     name: ${{ matrix.name }}
@@ -55,7 +58,12 @@ jobs:
           key: deps-${{ matrix.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
 
       - name: Configure
+        if: runner.os != 'macOS'
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure (macOS, universal arm64 + x86_64)
+        if: runner.os == 'macOS'
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
 
       - name: Build
         run: cmake --build build --parallel
@@ -90,6 +98,34 @@ jobs:
           cp -R build/source/plugin/SampleX_artefacts/Release/AU/SampleX.component ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar || true
           auval -v aumu Smpx Mzob
+
+      - name: Build macOS installer (unsigned test build)
+        if: runner.os == 'macOS'
+        run: |
+          VERSION=$(sed -n 's/^project(SampleX VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          BUILD="${VERSION}-test.${GITHUB_RUN_NUMBER}"
+          packaging/macos/build_pkg.sh build/source/plugin/SampleX_artefacts/Release "$VERSION" "SampleX-${BUILD}-macOS.pkg"
+          lipo -info build/source/plugin/SampleX_artefacts/Release/VST3/SampleX.vst3/Contents/MacOS/SampleX
+          echo "PKG=SampleX-${BUILD}-macOS.pkg" >> "$GITHUB_ENV"
+
+      - name: Upload macOS installer
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SampleX-macOS-Installer
+          path: |
+            ${{ env.PKG }}
+            packaging/macos/INSTALL_DE.md
+
+      - name: Publish macOS test build (pre-release)
+        if: runner.os == 'macOS' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete test-build --yes --cleanup-tag || true
+          gh release create test-build "$PKG" packaging/macos/INSTALL_DE.md \
+            --prerelease --target "$GITHUB_SHA" --title "SampleX Test Build ${GITHUB_RUN_NUMBER} (macOS, unsigned)" \
+            --notes-file packaging/macos/INSTALL_DE.md
 
       - name: Validate VST3 (Windows)
         if: runner.os == 'Windows'

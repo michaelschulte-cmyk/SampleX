@@ -102,13 +102,17 @@ mit `xvfb-run -a ctest ...`). Sanitizer-Lauf: `-DSAMPLEX_BUILD_PLUGIN=OFF -DCMAK
   C (Bereich/Cue auf Pad ziehen), D (Live Chop, sample-genau); Kollision Ersetzen/Layer;
   Tastatur-Modi Slice/Chromatisch/Hybrid; 4×4-Pads mit 4 Bänken, Pad-Licht, Vorhören per Klick;
   lock-freie Queues GUI↔Audio. 47 Kern- und 20 Integrationstests grün, pluginval bestanden.
+- Phase 7 (2026-12-12): GUI nach Referenzbild (Heritage + Midnight), eingebettete OFL-Schriften,
+  eigenes LookAndFeel, Skalierung 75–200 %, Kontrasttest, Output-Parameter + Meter, echte
+  Status-Werte, Tastatur (Pfeile, Leertaste). Mac-Test-Installer (.pkg, Universal, unsigniert) wird in
+  CI gebaut und als Pre-Release „test-build“ veröffentlicht. Michael fand die Screenshots „gut“.
+- Michael (2026-12-12): Signieren/Notarisieren erst, wenn das Plugin fertig ist.
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
 - Michael (2026-12-12): „stelle erst alles fertig, ich teste dann“ → Phasen ohne
   Zwischenfreigabe durcharbeiten, nur bei Entscheidungen/Blockern melden.
 
 ## Exakter Fortsetzungspunkt
-Phase 7: GUI nach docs/DESIGN_SYSTEM.md (Heritage Edition nach Referenzbild, Midnight als
-dunkle Variante): Layout mit Display-Bereich, Pad-Sektion, Inspector, Knob-Look, Schrift,
-Skalierung 75–200 %, Kontrast prüfen, Tastaturbedienung. Funktionen bleiben gleich.
-Danach: erster Mac-Test-Installer (.pkg, AU/VST3/CLAP/Standalone, arm64) per CI für Michael, unsigniert bis ein Apple-Developer-Konto da ist (Michael-Wunsch 2026-12-12).
+Phase 8: Elastic (Time-Stretch/Pitch getrennt) und Host-Sync (docs/TIME_STRETCH_RESEARCH.md).
+Erst Lizenz-/Qualitätsentscheidung Stretch-Engine (offene Entscheidung 5): Signalsmith Stretch (MIT)
+als Standard-Kandidat bauen und messen. Messumgebung zuerst (Dauer, Tonhöhe, Transienten).
 Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.
