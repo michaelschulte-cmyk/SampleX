@@ -16,7 +16,12 @@ component() {
     cp -R "$src" "$WORK/root-$name/"
     # Bundles must not be relocated by the installer to a copy found elsewhere on disk.
     pkgbuild --analyze --root "$WORK/root-$name" "$WORK/$name.plist"
-    /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$WORK/$name.plist"
+    local count i
+    count=$(/usr/libexec/PlistBuddy -c "Print" "$WORK/$name.plist" | grep -c "RootRelativeBundlePath" || true)
+    for ((i = 0; i < count; i++)); do
+        /usr/libexec/PlistBuddy -c "Delete :$i:BundleIsRelocatable" "$WORK/$name.plist" 2>/dev/null || true
+        /usr/libexec/PlistBuddy -c "Add :$i:BundleIsRelocatable bool false" "$WORK/$name.plist"
+    done
     pkgbuild --root "$WORK/root-$name" --component-plist "$WORK/$name.plist" \
              --identifier "$id" --version "$VERSION" --install-location "$dest" "$WORK/$name.pkg"
 }
