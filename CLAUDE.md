@@ -66,7 +66,9 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
-Kern (`source/core`) hat keine JUCE-Abhängigkeit. Plugin-Hülle: `source/plugin`. Tests: `tests/`.
+Kern (`source/core`) hat keine JUCE-Abhängigkeit. Plugin: `source/plugin`. Tests: `tests/core`
+(Catch2, ohne JUCE) und `tests/plugin` (Integration, linkt die Plugin-Bibliothek; unter Linux
+mit `xvfb-run -a ctest ...`). Sanitizer-Lauf: `-DSAMPLEX_BUILD_PLUGIN=OFF -DCMAKE_CXX_FLAGS=-fsanitize=address,undefined`.
 
 ## Umgebung
 - Cloud-Container: Ubuntu 24.04, x86_64, 4 Kerne, 15 GB RAM, GCC 13.3, Clang 18.1,
@@ -91,6 +93,7 @@ Kern (`source/core`) hat keine JUCE-Abhängigkeit. Plugin-Hülle: `source/plugin
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
 
 ## Exakter Fortsetzungspunkt
-Phase 3: Audio-Asset-System (unveränderliche Assets, asynchrones Decoding),
-   Drag & Drop, Multi-Resolution-Peak-Cache. Start mit docs/AUDIO_ASSET_SYSTEM.md.
+Phase 4: Cue-Datenmodell vollständig (Undo/Redo, versionierte Serialisierung der Cues,
+Missing-File-Recovery mit Neu-Verknüpfen, optional eingebettetes Audio). Danach Phase 5:
+Voice-Engine, die den Vorhör-Player ersetzt. Cue-Overlays/Griffe in der Waveform ab Phase 4.
 Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.

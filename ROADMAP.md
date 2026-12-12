@@ -15,7 +15,7 @@ Referenzprodukten und historischen Samplern, Lizenzlage, Doku-Gerüst.
 - pluginval, clap-validator, VST3-Validator in CI.
 - **Gate**: Alle Formate bauen in CI, Validatoren grün, leeres Plugin lädt in einem Host.
 
-## Phase 3 – Audio-Asset-System, Drag & Drop, Waveform-Engine
+## Phase 3 – Audio-Asset-System, Drag & Drop, Waveform-Engine ✅ (2026-12-12, Disk-Streaming offen)
 - Asynchrones Decoding (WAV, AIFF, FLAC, MP3, OGG), Original bleibt unverändert.
 - Unveränderliche Assets, Referenzzählung, Freigabe außerhalb des Audio-Threads.
 - Multi-Resolution-Peak-Cache, Zoom bis Einzelsample, Mono/Stereo.
