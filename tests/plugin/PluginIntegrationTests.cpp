@@ -210,6 +210,73 @@ TEST_CASE ("a MIDI note plays the loaded sample sample-accurately", "[plugin][pl
     }
 }
 
+TEST_CASE ("cues play from their mapped notes with their own settings", "[plugin][playback]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::WavAudioFormat wav;
+    auto file = writeTestFile (wav, "cueplay.wav", 24);
+    SampleXProcessor p;
+    p.setPlayConfigDetails (0, 2, testRate, 512);
+    p.prepareToPlay (testRate, 512);
+    p.loadFile (file);
+    REQUIRE (waitForAsset (p) != nullptr);
+
+    const auto first = p.addCue ({ 10'000, 20'000 });
+    const auto second = p.addCue ({ 30'000, 40'000 });
+    REQUIRE (first);
+    REQUIRE (second);
+    REQUIRE (p.getCues().find (*first)->playback.midiNote == 36);
+    REQUIRE (p.getCues().find (*second)->playback.midiNote == 37);
+
+    auto play = [&p] (int note, juce::AudioBuffer<float>& buffer)
+    {
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, note, 1.0f), 0);
+        buffer.clear();
+        p.processBlock (buffer, midi);
+        juce::MidiBuffer off;
+        off.addEvent (juce::MidiMessage::allSoundOff (1), 0);
+        juce::AudioBuffer<float> flush (2, 512);
+        p.processBlock (flush, off);
+        p.processBlock (flush, off);
+    };
+
+    juce::AudioBuffer<float> buffer (2, 512);
+    play (37, buffer);
+
+    for (int i = 60; i < 512; ++i)
+        REQUIRE_THAT (buffer.getSample (0, i), Catch::Matchers::WithinAbs (testSignal (0, 30'000 + i), 1e-5));
+
+    // Once the source has cues, unmapped notes are silent.
+    play (60, buffer);
+    CHECK (buffer.getMagnitude (0, 512) <= 0.0f);
+
+    // Settings are undoable and change the sound: reverse plays backwards from the cue end.
+    auto pb = p.getCues().find (*first)->playback;
+    pb.reverse = true;
+    REQUIRE (p.setCuePlayback (*first, pb));
+    play (36, buffer);
+
+    for (int i = 60; i < 512; ++i)
+        REQUIRE_THAT (buffer.getSample (0, i), Catch::Matchers::WithinAbs (testSignal (0, 19'999 - i), 1e-5));
+
+    REQUIRE (p.undo());
+    CHECK_FALSE (p.getCues().find (*first)->playback.reverse);
+
+    // A knob drag is one undo step, however many values it passes through.
+    p.beginCueEditGesture();
+    for (int st = 1; st <= 12; ++st)
+    {
+        pb = p.getCues().find (*first)->playback;
+        pb.pitchSemitones = static_cast<float> (st);
+        p.setCuePlayback (*first, pb);
+    }
+    p.endCueEditGesture();
+    CHECK (p.getCues().find (*first)->playback.pitchSemitones >= 12.0f);
+    REQUIRE (p.undo());
+    CHECK (p.getCues().find (*first)->playback.pitchSemitones <= 0.0f);
+}
+
 TEST_CASE ("editor renders the real waveform", "[plugin][gui]")
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -273,6 +340,21 @@ TEST_CASE ("cues, sources and ids survive a project save and reload", "[plugin][
     REQUIRE (c4);
     CHECK (p.getCues().size() == 4);
 
+    auto pb = p.getCues().find (*c3)->playback;
+    pb.mode = core::PlayMode::loopToggle;
+    pb.loopDirection = core::LoopDirection::pingPong;
+    pb.reverse = true;
+    pb.pitchSemitones = -7.0f;
+    pb.fineCents = 12.5f;
+    pb.gainDb = -3.0f;
+    pb.pan = 0.25f;
+    pb.chokeGroup = 3;
+    pb.midiNote = 64;
+    pb.midiChannel = 10;
+    pb.loopStart = 4000;
+    pb.loopEnd = 8000;
+    REQUIRE (p.setCuePlayback (*c3, pb));
+
     const auto state = saveState (p);
     SampleXProcessor r;
     r.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
@@ -283,6 +365,7 @@ TEST_CASE ("cues, sources and ids survive a project save and reload", "[plugin][
     CHECK (r.getSources().slots().size() == 2);
     CHECK (r.getCues().find (*c2)->locked);
     CHECK (r.getCues().find (*c1)->source == sourceA);
+    CHECK (r.getCues().find (*c3)->playback == pb);
 
     // Ids keep counting after reload; nothing is reused.
     const auto c5 = r.addCue ({ 10, 20 });
@@ -384,6 +467,44 @@ TEST_CASE ("old state versions are migrated", "[plugin][state]")
     REQUIRE (p.getActiveSlot() != nullptr);
     CHECK (p.getActiveSlot()->ref.path == "/nonexistent/old.wav");
     CHECK (p.getCues().size() == 0);
+}
+
+TEST_CASE ("version 3 projects get default playback and chromatic notes", "[plugin][state]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::ValueTree root ("SampleXState");
+    root.setProperty ("version", 3, nullptr);
+    root.setProperty ("activeSource", 1, nullptr);
+    juce::ValueTree sources ("Sources"), src ("Source");
+    src.setProperty ("id", 1, nullptr);
+    src.setProperty ("path", "/nonexistent/v3.wav", nullptr);
+    src.setProperty ("frames", 48000, nullptr);
+    sources.appendChild (src, nullptr);
+    root.appendChild (sources, nullptr);
+    juce::ValueTree cues ("Cues");
+
+    for (int i = 0; i < 3; ++i)
+    {
+        juce::ValueTree c ("Cue");
+        c.setProperty ("id", i + 1, nullptr);
+        c.setProperty ("source", 1, nullptr);
+        c.setProperty ("start", i * 1000, nullptr);
+        c.setProperty ("end", i * 1000 + 500, nullptr);
+        cues.appendChild (c, nullptr);
+    }
+
+    root.appendChild (cues, nullptr);
+    juce::MemoryBlock block;
+    juce::MemoryOutputStream out (block, false);
+    root.writeToStream (out);
+    out.flush();
+
+    SampleXProcessor p;
+    p.setStateInformation (block.getData(), static_cast<int> (block.getSize()));
+    REQUIRE (p.getCues().size() == 3);
+    CHECK (p.getCues().find (core::CueId { 1 })->playback.midiNote == 36);
+    CHECK (p.getCues().find (core::CueId { 3 })->playback.midiNote == 38);
+    CHECK (p.getCues().find (core::CueId { 2 })->playback.mode == core::PlayMode::gate);
 }
 
 TEST_CASE ("state parser survives fuzzed input", "[plugin][state][fuzz]")

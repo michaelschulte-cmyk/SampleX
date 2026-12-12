@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "CuePanel.h"
 #include "WaveformView.h"
 
 namespace samplex
@@ -9,7 +10,7 @@ namespace samplex
 
 class SampleXProcessor;
 
-/** Phase 4 editor: header, source selector, cue actions and the WaveX waveform.
+/** Phase 5 editor: header, source selector, cue actions, the WaveX waveform and the cue playback panel.
     Full layout per docs/DESIGN_SYSTEM.md follows in Phase 7.
 
     Shortcuts (when the plug-in window has keyboard focus; buttons are the fallback,
@@ -36,6 +37,7 @@ private:
 
     SampleXProcessor& processor;
     WaveformView waveform;
+    CuePanel cuePanel;
     juce::TextButton loadButton { "Load" }, relinkButton { "Relink..." }, addCueButton { "Add Cue" },
         deleteButton { "Delete" }, lockButton { "Lock" }, undoButton { "Undo" }, redoButton { "Redo" };
     juce::ComboBox sourceBox;

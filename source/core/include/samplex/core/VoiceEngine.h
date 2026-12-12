@@ -1,0 +1,144 @@
+#pragma once
+
+#include "samplex/core/AudioAsset.h"
+#include "samplex/core/Cue.h"
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <vector>
+
+namespace samplex::core
+{
+
+/** A cue as the audio thread sees it: an immutable copy inside an InstrumentSnapshot. */
+struct PlayableCue
+{
+    CueId id;
+    AssetId source;
+    SourceRange range;
+    CuePlayback playback;
+};
+
+/** Immutable description of everything playable, built on the message thread and handed
+    to the audio thread through a RealtimeExchange. Owns references to the assets, so assets
+    stay alive as long as any snapshot that uses them. */
+struct InstrumentSnapshot
+{
+    struct SourceEntry
+    {
+        AssetId id;
+        AudioAssetPtr asset;
+    };
+
+    std::vector<SourceEntry> sources;
+    std::vector<PlayableCue> cues;
+    std::array<std::vector<int>, 128> noteMap; // note → indices into cues (layers allowed)
+
+    /** Played on notes that no cue is mapped to (whole active source, gate), if valid. */
+    bool hasFallback = false;
+    PlayableCue fallback;
+
+    /** Builds the note map from the cues. Call after filling cues. */
+    void rebuildNoteMap();
+
+    [[nodiscard]] const AudioAsset* findAsset (AssetId id) const noexcept
+    {
+        for (const auto& s : sources)
+            if (s.id == id)
+                return s.asset.get();
+
+        return nullptr;
+    }
+};
+
+/** Polyphonic cue player (Phase 5).
+
+    - Sample-accurate: the caller renders up to each MIDI event and then applies it.
+    - Play modes: gate, one-shot, toggle, loop hold, loop toggle; forward or ping-pong loops,
+      reverse playback, loop crossfade, choke groups, mono (self-choke) per cue,
+      sustain pedal, velocity sensitivity, panic.
+    - Click protection: attack ≥ 0.5 ms, short fade before the cue end, 3 ms fade for stolen,
+      choked or panicked voices.
+    - Transparent transposition with band-limited sinc interpolation.
+    - Real-time safe: no allocation, no locks. Voices copy the cue settings at note-on, so
+      editing a cue never changes a sounding voice abruptly. */
+class VoiceEngine
+{
+public:
+    static constexpr int maxPolyphony = 128;            // sounding voices
+    static constexpr int numSlots = maxPolyphony + 32;  // extra slots for voices fading out
+
+    struct Cursor
+    {
+        std::uint64_t source = 0;
+        double position = -1.0; // source frames, -1 = idle
+    };
+
+    VoiceEngine() noexcept;
+
+    void prepare (double outputSampleRate) noexcept;
+
+    void noteOn (const InstrumentSnapshot* snapshot, int channel, int note, float velocity) noexcept;
+    void noteOff (int channel, int note) noexcept;
+    void sustainPedal (int channel, bool down) noexcept;
+    void allNotesOff() noexcept;  // release all voices normally
+    void panic() noexcept;        // fast fade of everything
+
+    /** Adds all voices into the output (cleared by the caller). */
+    void render (const InstrumentSnapshot* snapshot, float* const* output, int numOutputChannels, int numSamples) noexcept;
+
+    [[nodiscard]] int numSoundingVoices() const noexcept;
+    [[nodiscard]] int numActiveSlots() const noexcept;
+
+    /** Playback cursor of a voice slot, published after each render. Any thread. */
+    [[nodiscard]] Cursor getCursor (int slot) const noexcept
+    {
+        return { cursorSource[static_cast<size_t> (slot)].load (std::memory_order_relaxed),
+                 cursorPos[static_cast<size_t> (slot)].load (std::memory_order_relaxed) };
+    }
+
+private:
+    enum class Stage : std::uint8_t { idle, attack, decay, sustain, release, fade };
+
+    struct Voice
+    {
+        Stage stage = Stage::idle;
+        CueId cue;
+        AssetId source;
+        SourceRange range;
+        CuePlayback pb;
+        int channel = 0;
+        int note = -1;
+        bool held = false;
+        bool sustained = false;
+        double position = 0.0;
+        double increment = 1.0;
+        int direction = 1;            // +1 forward, -1 backward
+        bool looping = false;         // loop region entered
+        SamplePosition loopStart = 0, loopEnd = 0, crossfade = 0;
+        float env = 0.0f;
+        float attackStep = 1.0f, decayStep = 0.0f, releaseStep = 1.0f, fadeStep = 1.0f;
+        float edgeFadeSamples = 0.0f;
+        float gainL = 1.0f, gainR = 1.0f;
+        std::uint64_t age = 0;
+    };
+
+    [[nodiscard]] bool isSounding (const Voice& v) const noexcept { return v.stage != Stage::idle && v.stage != Stage::fade; }
+    void startVoice (const InstrumentSnapshot& snap, const PlayableCue& cue, int channel, int note, float velocity) noexcept;
+    void release (Voice& v) noexcept;
+    void fadeOut (Voice& v) noexcept;
+    Voice* allocate() noexcept;
+    bool advanceEnvelope (Voice& v) noexcept; // false when the voice has finished
+    void renderVoice (Voice& v, const AudioAsset& asset, float* const* out, int numOut, int numSamples) noexcept;
+
+    std::array<Voice, numSlots> voices {};
+    std::array<bool, 17> pedalDown {};
+    std::array<std::atomic<std::uint64_t>, numSlots> cursorSource {};
+    std::array<std::atomic<double>, numSlots> cursorPos {};
+    double outputRate = 48000.0;
+    float fastFadeStep = 1.0f;
+    std::uint64_t ageCounter = 0;
+};
+
+} // namespace samplex::core

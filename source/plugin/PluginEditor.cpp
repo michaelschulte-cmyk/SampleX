@@ -16,9 +16,10 @@ namespace
 }
 
 SampleXEditor::SampleXEditor (SampleXProcessor& p)
-    : AudioProcessorEditor (p), processor (p), waveform (p)
+    : AudioProcessorEditor (p), processor (p), waveform (p), cuePanel (p)
 {
     addAndMakeVisible (waveform);
+    addAndMakeVisible (cuePanel);
 
     for (auto* b : { &loadButton, &relinkButton, &addCueButton, &deleteButton, &lockButton, &undoButton, &redoButton })
     {
@@ -76,7 +77,9 @@ void SampleXEditor::resized()
     area.removeFromTop (8);
     infoArea = area.removeFromTop (20);
     area.removeFromTop (6);
-    waveform.setBounds (area.removeFromTop (juce::jmax (260, area.getHeight() * 3 / 4)));
+    cuePanel.setBounds (area.removeFromBottom (150));
+    area.removeFromBottom (10);
+    waveform.setBounds (area);
 }
 
 void SampleXEditor::paint (juce::Graphics& g)
@@ -150,6 +153,7 @@ void SampleXEditor::timerCallback()
 void SampleXEditor::refreshControls()
 {
     lastRevision = processor.getRevision();
+    cuePanel.refresh();
 
     // Source selector.
     sourceBox.clear (juce::dontSendNotification);
@@ -198,9 +202,10 @@ juce::String SampleXEditor::describeSource() const
     if (const auto* cue = processor.getCues().find (processor.getSelectedCue()))
         info << "   |   Cue " << juce::String (cue->id.value) << ": " << juce::String (cue->range.start)
              << " - " << juce::String (cue->range.end) << " samples"
-             << " (" << juce::String (static_cast<double> (cue->range.length()) / asset.sampleRate() * 1000.0, 1) << " ms)";
+             << " (" << juce::String (static_cast<double> (cue->range.length()) / asset.sampleRate() * 1000.0, 1) << " ms)"
+             << (cue->playback.midiNote >= 0 ? "   |   Note " + CuePanel::noteName (cue->playback.midiNote) : juce::String ("   |   No note"));
     else
-        info << "   |   Drag to select, then Add Cue. Any MIDI note previews the file.";
+        info << "   |   Drag to select, then Add Cue. New cues are mapped from C1 (36) upwards.";
 
     return info;
 }

@@ -5,7 +5,7 @@
 #include "SourceManager.h"
 #include "StateSerializer.h"
 #include "samplex/core/Cue.h"
-#include "samplex/core/PreviewSampler.h"
+#include "samplex/core/VoiceEngine.h"
 #include "samplex/core/RealtimeExchange.h"
 #include "samplex/core/UndoHistory.h"
 
@@ -14,9 +14,11 @@
 namespace samplex
 {
 
-/** Phase 4: sources, cues with undo/redo and full project recall.
-    Playback is still the Phase 3 preview player (any note plays the active source);
-    cue playback arrives with the voice engine in Phase 5.
+/** Sources, cues with undo/redo, full project recall and cue playback (Phase 5).
+
+    The message thread builds an immutable InstrumentSnapshot (cues, note map, asset
+    references) whenever something playable changes and hands it to the audio thread
+    through a RealtimeExchange. The audio thread only reads snapshots.
 
     Threading: everything except processBlock runs on the message thread. Host calls to
     get/setStateInformation from other threads are handled through a cached state blob
@@ -66,6 +68,12 @@ public:
     std::optional<core::CueId> addCue (core::SourceRange range);
     bool deleteCue (core::CueId id);
     bool toggleCueLock (core::CueId id);
+    bool setCuePlayback (core::CueId id, const core::CuePlayback& playback);
+
+    /** Groups continuous edits (a knob drag) into one undo step: changes between begin and
+        end are heard immediately but committed once, at the end. */
+    void beginCueEditGesture();
+    void endCueEditGesture();
     bool undo();
     bool redo();
     [[nodiscard]] bool canUndo() const noexcept { return history.canUndo(); }
@@ -75,7 +83,7 @@ public:
     void selectCue (core::CueId id) { selectedCue = id; ++revision; }
 
     // Playback view ---------------------------------------------------------------
-    [[nodiscard]] const core::PreviewSampler& getPreview() const noexcept { return preview; }
+    [[nodiscard]] const core::VoiceEngine& getVoices() const noexcept { return voices; }
 
     /** Picks up decoded assets, applies pending host state, extends waveform caches and
         frees retired assets. Called by the internal timer; public so tests can drive it. */
@@ -89,16 +97,17 @@ private:
     void applyState (const ProjectState& state);
     void commitCueChange (core::CueCollection before, const char* description);
     void refreshStateCache();
-    void publishActiveAsset();
+    void rebuildInstrument();
 
     SourceManager sources;
-    core::RealtimeExchange<core::AudioAsset> assets; // active source → audio thread
-    core::PreviewSampler preview;                    // audio thread
+    core::RealtimeExchange<core::InstrumentSnapshot> instrument; // message thread → audio thread
+    core::VoiceEngine voices;                                    // audio thread
     core::CueCollection cues;
     core::UndoHistory<core::CueCollection> history;
     core::AssetId activeSource;
     core::CueId selectedCue;
     std::uint64_t revision = 0;
+    std::optional<core::CueCollection> gestureBefore;
 
     std::mutex stateMutex;                         // guards the two members below; never used by the audio thread
     juce::MemoryBlock stateCache;                  // latest serialised state, readable from any thread

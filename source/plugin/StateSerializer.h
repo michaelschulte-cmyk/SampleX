@@ -28,7 +28,7 @@ struct ProjectState
     reference unknown sources are dropped. */
 namespace StateSerializer
 {
-    constexpr int currentVersion = 3;
+    constexpr int currentVersion = 4; // v4: cue playback settings (Phase 5); v3 and v2 are migrated
 
     juce::ValueTree toValueTree (const ProjectState& state);
 

@@ -1,11 +1,42 @@
 #include "samplex/core/Cue.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <utility>
 
 namespace samplex::core
 {
+
+namespace
+{
+    float clampFinite (float v, float lo, float hi, float fallback) noexcept
+    {
+        return std::isfinite (v) ? std::clamp (v, lo, hi) : fallback;
+    }
+}
+
+void CuePlayback::sanitise() noexcept
+{
+    if (static_cast<int> (mode) > static_cast<int> (PlayMode::loopToggle)) mode = PlayMode::gate;
+    if (static_cast<int> (loopDirection) > static_cast<int> (LoopDirection::pingPong)) loopDirection = LoopDirection::forward;
+    gainDb = clampFinite (gainDb, -60.0f, 12.0f, 0.0f);
+    pan = clampFinite (pan, -1.0f, 1.0f, 0.0f);
+    pitchSemitones = clampFinite (pitchSemitones, -48.0f, 48.0f, 0.0f);
+    fineCents = clampFinite (fineCents, -100.0f, 100.0f, 0.0f);
+    attackMs = clampFinite (attackMs, 0.5f, 10'000.0f, 1.0f);
+    decayMs = clampFinite (decayMs, 0.0f, 10'000.0f, 0.0f);
+    sustain = clampFinite (sustain, 0.0f, 1.0f, 1.0f);
+    releaseMs = clampFinite (releaseMs, 1.0f, 20'000.0f, 15.0f);
+    edgeFadeMs = clampFinite (edgeFadeMs, 0.0f, 50.0f, 1.0f);
+    loopCrossfadeMs = clampFinite (loopCrossfadeMs, 0.0f, 500.0f, 5.0f);
+    velocitySensitivity = clampFinite (velocitySensitivity, 0.0f, 1.0f, 1.0f);
+    loopStart = std::max<std::int64_t> (-1, loopStart);
+    loopEnd = std::max<std::int64_t> (-1, loopEnd);
+    chokeGroup = std::clamp (chokeGroup, 0, 16);
+    midiNote = std::clamp (midiNote, -1, 127);
+    midiChannel = std::clamp (midiChannel, 0, 16);
+}
 
 std::optional<CueId> CueCollection::addCue (AssetId source, SamplePosition start, SamplePosition end,
                                             SamplePosition sourceLength, std::string name)
@@ -24,6 +55,7 @@ std::optional<CueId> CueCollection::addCue (AssetId source, SamplePosition start
     cue.range = *range;
     cue.name = std::move (name);
     cue.colourArgb = cuePalette[(cue.id.value - 1) % std::size (cuePalette)];
+    cue.playback.midiNote = findFreeNote();
     cueList.push_back (std::move (cue));
     return cueList.back().id;
 }
@@ -40,6 +72,7 @@ bool CueCollection::restoreCue (Cue cue, SamplePosition sourceLength)
 
     cue.range = *range;
     cue.colourArgb |= 0xff000000u;
+    cue.playback.sanitise();
 
     if (cue.name.size() > 256)
         cue.name.resize (256);
@@ -110,6 +143,27 @@ bool CueCollection::setColour (CueId id, std::uint32_t argb)
 
     cue->colourArgb = argb | 0xff000000u;
     return true;
+}
+
+bool CueCollection::setPlayback (CueId id, CuePlayback playback)
+{
+    auto* cue = findMutable (id);
+
+    if (cue == nullptr || cue->locked)
+        return false;
+
+    playback.sanitise();
+    cue->playback = playback;
+    return true;
+}
+
+int CueCollection::findFreeNote (int firstNote) const noexcept
+{
+    for (int n = std::clamp (firstNote, 0, 127); n < 128; ++n)
+        if (std::none_of (cueList.begin(), cueList.end(), [n] (const Cue& c) { return c.playback.midiNote == n; }))
+            return n;
+
+    return -1;
 }
 
 void CueCollection::reassignSource (AssetId from, AssetId to)

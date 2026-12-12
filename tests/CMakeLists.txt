@@ -4,8 +4,9 @@ add_executable(samplex_core_tests
     core/AudioAssetTests.cpp
     core/PeakCacheTests.cpp
     core/RealtimeExchangeTests.cpp
-    core/PreviewSamplerTests.cpp
-    core/UndoHistoryTests.cpp)
+    core/UndoHistoryTests.cpp
+    core/SincInterpolatorTests.cpp
+    core/VoiceEngineTests.cpp)
 
 target_link_libraries(samplex_core_tests PRIVATE samplex::core Catch2::Catch2WithMain)
 

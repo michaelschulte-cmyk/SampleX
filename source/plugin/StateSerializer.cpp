@@ -9,7 +9,12 @@ namespace ids
         sources ("Sources"), source ("Source"), cues ("Cues"), cue ("Cue"),
         id ("id"), path ("path"), frames ("frames"), rate ("sampleRate"), channels ("channels"), fileSize ("fileSize"),
         sourceId ("source"), start ("start"), end ("end"), name ("name"), colour ("colour"), locked ("locked"),
-        legacyPath ("sourcePath");
+        legacyPath ("sourcePath"),
+        playback ("Playback"), mode ("mode"), loopDir ("loopDirection"), reverse ("reverse"), mono ("mono"),
+        gain ("gainDb"), pan ("pan"), pitch ("pitch"), fine ("fine"), attack ("attack"), decay ("decay"),
+        sustain ("sustain"), release ("release"), edgeFade ("edgeFade"), loopXfade ("loopCrossfade"),
+        velSens ("velocitySensitivity"), loopStart ("loopStart"), loopEnd ("loopEnd"), choke ("choke"),
+        note ("note"), channel ("channel");
 }
 
 namespace
@@ -24,6 +29,70 @@ namespace
     {
         const auto v = readInt64 (t, key);
         return v > 0 ? static_cast<std::uint64_t> (v) : 0;
+    }
+
+    float readFloat (const juce::ValueTree& t, const juce::Identifier& key, float fallback)
+    {
+        const auto& v = t.getProperty (key);
+        return v.isInt() || v.isInt64() || v.isDouble() ? static_cast<float> (static_cast<double> (v)) : fallback;
+    }
+
+    juce::ValueTree playbackToTree (const core::CuePlayback& p)
+    {
+        juce::ValueTree t (ids::playback);
+        t.setProperty (ids::mode, static_cast<int> (p.mode), nullptr);
+        t.setProperty (ids::loopDir, static_cast<int> (p.loopDirection), nullptr);
+        t.setProperty (ids::reverse, p.reverse, nullptr);
+        t.setProperty (ids::mono, p.mono, nullptr);
+        t.setProperty (ids::gain, p.gainDb, nullptr);
+        t.setProperty (ids::pan, p.pan, nullptr);
+        t.setProperty (ids::pitch, p.pitchSemitones, nullptr);
+        t.setProperty (ids::fine, p.fineCents, nullptr);
+        t.setProperty (ids::attack, p.attackMs, nullptr);
+        t.setProperty (ids::decay, p.decayMs, nullptr);
+        t.setProperty (ids::sustain, p.sustain, nullptr);
+        t.setProperty (ids::release, p.releaseMs, nullptr);
+        t.setProperty (ids::edgeFade, p.edgeFadeMs, nullptr);
+        t.setProperty (ids::loopXfade, p.loopCrossfadeMs, nullptr);
+        t.setProperty (ids::velSens, p.velocitySensitivity, nullptr);
+        t.setProperty (ids::loopStart, static_cast<juce::int64> (p.loopStart), nullptr);
+        t.setProperty (ids::loopEnd, static_cast<juce::int64> (p.loopEnd), nullptr);
+        t.setProperty (ids::choke, p.chokeGroup, nullptr);
+        t.setProperty (ids::note, p.midiNote, nullptr);
+        t.setProperty (ids::channel, p.midiChannel, nullptr);
+        return t;
+    }
+
+    /** Missing or malformed properties keep their defaults; sanitise() clamps the rest. */
+    core::CuePlayback playbackFromTree (const juce::ValueTree& t)
+    {
+        core::CuePlayback p;
+
+        if (! t.isValid())
+            return p;
+
+        const auto mode = readInt64 (t, ids::mode, 0);
+        p.mode = mode >= 0 && mode <= static_cast<int> (core::PlayMode::loopToggle) ? static_cast<core::PlayMode> (mode) : core::PlayMode::gate;
+        p.loopDirection = readInt64 (t, ids::loopDir, 0) == 1 ? core::LoopDirection::pingPong : core::LoopDirection::forward;
+        p.reverse = static_cast<bool> (t.getProperty (ids::reverse, false));
+        p.mono = static_cast<bool> (t.getProperty (ids::mono, false));
+        p.gainDb = readFloat (t, ids::gain, p.gainDb);
+        p.pan = readFloat (t, ids::pan, p.pan);
+        p.pitchSemitones = readFloat (t, ids::pitch, p.pitchSemitones);
+        p.fineCents = readFloat (t, ids::fine, p.fineCents);
+        p.attackMs = readFloat (t, ids::attack, p.attackMs);
+        p.decayMs = readFloat (t, ids::decay, p.decayMs);
+        p.sustain = readFloat (t, ids::sustain, p.sustain);
+        p.releaseMs = readFloat (t, ids::release, p.releaseMs);
+        p.edgeFadeMs = readFloat (t, ids::edgeFade, p.edgeFadeMs);
+        p.loopCrossfadeMs = readFloat (t, ids::loopXfade, p.loopCrossfadeMs);
+        p.velocitySensitivity = readFloat (t, ids::velSens, p.velocitySensitivity);
+        p.loopStart = readInt64 (t, ids::loopStart, -1);
+        p.loopEnd = readInt64 (t, ids::loopEnd, -1);
+        p.chokeGroup = static_cast<int> (juce::jlimit<juce::int64> (0, 16, readInt64 (t, ids::choke, 0)));
+        p.midiNote = static_cast<int> (juce::jlimit<juce::int64> (-1, 127, readInt64 (t, ids::note, -1)));
+        p.midiChannel = static_cast<int> (juce::jlimit<juce::int64> (0, 16, readInt64 (t, ids::channel, 0)));
+        return p;
     }
 }
 
@@ -61,6 +130,7 @@ juce::ValueTree toValueTree (const ProjectState& state)
         t.setProperty (ids::name, juce::String::fromUTF8 (c.name.c_str()), nullptr);
         t.setProperty (ids::colour, static_cast<juce::int64> (c.colourArgb), nullptr);
         t.setProperty (ids::locked, c.locked, nullptr);
+        t.appendChild (playbackToTree (c.playback), nullptr);
         cues.appendChild (t, nullptr);
     }
 
@@ -90,7 +160,7 @@ std::optional<ProjectState> fromValueTree (const juce::ValueTree& root)
         return state;
     }
 
-    if (version != currentVersion)
+    if (version != 3 && version != currentVersion)
         return state; // version 1 or unknown/newer: empty state, nothing is guessed
 
     std::map<std::uint64_t, juce::int64> sourceLengths;
@@ -115,6 +185,8 @@ std::optional<ProjectState> fromValueTree (const juce::ValueTree& root)
         state.sources.push_back (ref);
     }
 
+    int nextLegacyNote = 36; // v3 had no note mapping: map cues chromatically from C1, like new cues
+
     for (const auto& t : root.getChildWithName (ids::cues))
     {
         if (! t.hasType (ids::cue))
@@ -127,6 +199,11 @@ std::optional<ProjectState> fromValueTree (const juce::ValueTree& root)
         cue.name = t.getProperty (ids::name).toString().toStdString();
         cue.colourArgb = static_cast<std::uint32_t> (readInt64 (t, ids::colour, core::cuePalette[0]) & 0xffffffff);
         cue.locked = static_cast<bool> (t.getProperty (ids::locked, false));
+
+        if (version >= 4)
+            cue.playback = playbackFromTree (t.getChildWithName (ids::playback));
+        else
+            cue.playback.midiNote = nextLegacyNote < 128 ? nextLegacyNote++ : -1;
 
         const auto it = sourceLengths.find (cue.source.value);
 

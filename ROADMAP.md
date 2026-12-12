@@ -28,7 +28,7 @@ Referenzprodukten und historischen Samplern, Lizenzlage, Doku-Gerüst.
 - Undo/Redo, versionierte Serialisierung, Missing-File-Recovery.
 - **Gate**: Projekt-Recall-Tests, Fuzz-Tests für Zustandsdaten.
 
-## Phase 5 – Voice-Engine und Playback-Modi
+## Phase 5 – Voice-Engine und Playback-Modi ✅ (Legato und Multi-Out verschoben)
 - Sample-genaues MIDI-Scheduling, Voice-Allokation (128 Ziel), Stealing ohne Klicks.
 - Gate, One-Shot, Toggle, Loop Hold/Toggle, Ping-Pong, Retrigger, Legato, Choke.
 - Hochwertige Interpolation (transparent), Reverse, Loop-Crossfade, Panic.

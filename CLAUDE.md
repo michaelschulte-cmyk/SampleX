@@ -93,13 +93,17 @@ mit `xvfb-run -a ctest ...`). Sanitizer-Lauf: `-DSAMPLEX_BUILD_PLUGIN=OFF -DCMAK
 - Phase 4 (2026-12-12): Mehrere Quellen, Cues (anlegen/löschen/sperren, Überlappung,
   Bahnen in der Waveform), Undo/Redo, State v3 mit Migration und Fuzz-Test, Relink mit
   Fingerabdruck. 43 Tests grün. Cues spielen noch nicht einzeln.
+- Phase 5 (2026-12-12): Voice-Engine (128 Stimmen, Gate/One-Shot/Toggle/Loop hold/Loop toggle,
+  Ping-Pong, Reverse, Loop-Crossfade, Choke, Mono, Sustain, Panic, Sinc-Interpolation),
+  InstrumentSnapshot an den Audio-Thread, Note pro Cue (ab 36), State v4 mit Migration,
+  Cue-Panel in der GUI, Knob-Drags = 1 Undo-Schritt. 45 Kern- und 14 Integrationstests grün (alter Vorhör-Player entfernt),
+  pluginval Strictness 10 bestanden. Noch nicht in einer DAW gehört.
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
 - Michael (2026-12-12): „stelle erst alles fertig, ich teste dann“ → Phasen ohne
   Zwischenfreigabe durcharbeiten, nur bei Entscheidungen/Blockern melden.
 
 ## Exakter Fortsetzungspunkt
-Phase 5: Voice-Engine (docs/VOICE_ENGINE.md): Cue-Snapshot an den Audio-Thread,
-Note→Cue-Zuordnung (vorläufig: Cue n auf Note 36+n-1), Playback-Modi Gate/One-Shot/Toggle/
-Loop/Ping-Pong/Retrigger, Choke, Voice-Stealing klickfrei, hochwertige Interpolation,
-Panic. Ersetzt den Vorhör-Player.
+Phase 6: Instant MIDI Mapping und Pads (docs/MIDI_MAPPING.md): Methode A (Cue halten + Taste),
+B (Learn), C (Bereich auf Pad ziehen), D (Live Chop), Kollisionsregeln, Pad-Raster 4×4 mit Bänken,
+Pads in der GUI auslösbar (Vorhören per Maus über eine lock-freie Event-Queue zum Audio-Thread).
 Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.

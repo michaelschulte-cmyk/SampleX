@@ -54,8 +54,8 @@ void WaveformView::timerCallback()
     const auto rev = processor.getRevision();
     bool playing = false;
 
-    for (int i = 0; i < core::PreviewSampler::maxVoices; ++i)
-        playing = playing || processor.getPreview().getPublishedPosition (i) >= 0.0;
+    for (int i = 0; i < core::VoiceEngine::numSlots; ++i)
+        playing = playing || processor.getVoices().getCursor (i).position >= 0.0;
 
     if (rev != lastRevision || playing)
     {
@@ -172,9 +172,14 @@ void WaveformView::paint (juce::Graphics& g)
         // Playback cursors (one per sounding voice).
         g.setColour (theme::ledAmber);
 
-        for (int i = 0; i < core::PreviewSampler::maxVoices; ++i)
+        for (int i = 0; i < core::VoiceEngine::numSlots; ++i)
         {
-            const auto pos = processor.getPreview().getPublishedPosition (i);
+            const auto voiceCursor = processor.getVoices().getCursor (i);
+
+            if (voiceCursor.source != processor.getActiveSourceId().value)
+                continue;
+
+            const auto pos = voiceCursor.position;
 
             if (pos >= static_cast<double> (viewStart) && pos < static_cast<double> (viewStart + viewLength))
                 g.drawVerticalLine (juce::roundToInt (positionToX (pos)), static_cast<float> (mainArea.getY()), static_cast<float> (mainArea.getBottom()));

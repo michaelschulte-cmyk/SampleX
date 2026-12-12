@@ -27,7 +27,8 @@ target_sources(SampleX PRIVATE
     AssetLoader.cpp
     SourceManager.cpp
     StateSerializer.cpp
-    WaveformView.cpp)
+    WaveformView.cpp
+    CuePanel.cpp)
 
 target_compile_definitions(SampleX PUBLIC
     JUCE_WEB_BROWSER=0

@@ -2,8 +2,12 @@
 
 Status: Gerüst (angelegt Phase 1, ausgearbeitet in Phase 1).
 
-- Phase 3: Es gibt genau eine Quelle; jede MIDI-Note spielt die ganze Datei ab dem Anfang in Originaltonhöhe (Vorhör-Player). Cues, Pads und Mapping folgen in Phase 4–6.
-- Vorhör-Player nutzt lineare Interpolation bei abweichender Samplerate und hartes Voice-Stealing ab 16 Stimmen (kann knacken). Wird durch die Voice-Engine (Phase 5) ersetzt.
+- Phase 5: Cues spielen über ihre Note (ab 36). Pads, Learn und die Mapping-Methoden A–D folgen in Phase 6. Cues lassen sich in der GUI noch nicht per Maus vorhören.
+- Tonhöhe ist gekoppelt (schneller = höher); getrennte Zeit/Tonhöhe erst mit Elastic (Phase 8).
+- Legato und Multi-Out fehlen noch. Keine CPU-Messung der Voice-Engine auf echter Hardware.
+- Cue-Änderungen gelten ab dem nächsten Anschlag, nicht für schon klingende Stimmen.
+- Loop-Start/-Ende sind im Datenmodell und Projektformat vorhanden, aber noch nicht in der GUI einstellbar (Standard: ganzer Cue).
+- Während eine Datei lädt, wird der Snapshot bei jedem Peak-Fortschritt neu gebaut (nur Message-Thread, kein Einfluss aufs Audio).
 - Mehr als 2 Kanäle: nur die ersten beiden werden geladen.
 - Dateien über 2 GB Float-Daten werden abgelehnt (kein Disk-Streaming).
 - Peak-Cache wird im Message-Thread-Timer erweitert; bei sehr langen Dateien kann die GUI während des Ladens kurz ruckeln (Audio ist nicht betroffen).

@@ -7,6 +7,7 @@ namespace samplex
 SampleXProcessor::SampleXProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
+    rebuildInstrument();
     refreshStateCache();
     startTimerHz (30);
 }
@@ -19,7 +20,7 @@ SampleXProcessor::~SampleXProcessor()
 
 void SampleXProcessor::prepareToPlay (double sampleRate, int)
 {
-    preview.prepare (sampleRate);
+    voices.prepare (sampleRate);
 }
 
 void SampleXProcessor::releaseResources() {}
@@ -35,7 +36,7 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
 
-    const auto* asset = assets.acquire();
+    const auto* snapshot = instrument.acquire();
     const int numChannels = juce::jmin (buffer.getNumChannels(), 2);
     const int numSamples = buffer.getNumSamples();
     auto* const* out = buffer.getArrayOfWritePointers();
@@ -52,7 +53,7 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         for (int ch = 0; ch < numChannels; ++ch)
             offsetPtrs[ch] = out[ch] + rendered;
 
-        preview.render (asset, offsetPtrs, numChannels, end - rendered);
+        voices.render (snapshot, offsetPtrs, numChannels, end - rendered);
         rendered = end;
     };
 
@@ -62,15 +63,21 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         const auto msg = meta.getMessage();
 
         if (msg.isNoteOn())
-            preview.noteOn (msg.getNoteNumber(), msg.getFloatVelocity());
+            voices.noteOn (snapshot, msg.getChannel(), msg.getNoteNumber(), msg.getFloatVelocity());
         else if (msg.isNoteOff())
-            preview.noteOff (msg.getNoteNumber());
-        else if (msg.isAllNotesOff() || msg.isAllSoundOff())
-            preview.allNotesOff();
+            voices.noteOff (msg.getChannel(), msg.getNoteNumber());
+        else if (msg.isSustainPedalOn())
+            voices.sustainPedal (msg.getChannel(), true);
+        else if (msg.isSustainPedalOff())
+            voices.sustainPedal (msg.getChannel(), false);
+        else if (msg.isAllSoundOff() || msg.isResetAllControllers())
+            voices.panic();
+        else if (msg.isAllNotesOff())
+            voices.allNotesOff();
     }
 
     renderUpTo (numSamples);
-    assets.release();
+    instrument.release();
     midi.clear();
 }
 
@@ -93,7 +100,7 @@ void SampleXProcessor::loadFile (const juce::File& file)
 void SampleXProcessor::relinkActiveSource (const juce::File& file)
 {
     sources.relink (activeSource, file);
-    publishActiveAsset();
+    rebuildInstrument();
     refreshStateCache();
 }
 
@@ -101,29 +108,55 @@ void SampleXProcessor::setActiveSource (core::AssetId id)
 {
     activeSource = id;
     selectedCue = {};
-    publishActiveAsset();
+    rebuildInstrument();
     ++revision;
 }
 
-void SampleXProcessor::publishActiveAsset()
+void SampleXProcessor::rebuildInstrument()
 {
-    const auto* slot = sources.find (activeSource);
-    auto asset = slot != nullptr ? slot->asset : nullptr;
+    auto snap = std::make_shared<core::InstrumentSnapshot>();
 
-    if (asset.get() != assets.getCurrent().get())
-        assets.publish (std::move (asset));
+    for (const auto& ref : sources.getRefs())
+        if (const auto* slot = sources.find (ref.id); slot != nullptr && slot->asset != nullptr)
+            snap->sources.push_back ({ ref.id, slot->asset });
+
+    bool activeHasCues = false;
+
+    for (const auto& c : cues.cues())
+    {
+        if (snap->findAsset (c.source) == nullptr)
+            continue; // source missing or still opening: the cue becomes playable on the next rebuild
+
+        snap->cues.push_back ({ c.id, c.source, c.range, c.playback });
+        activeHasCues = activeHasCues || c.source == activeSource;
+    }
+
+    snap->rebuildNoteMap();
+
+    // Until the active source has cues, every note plays the whole file (quick audition).
+    if (const auto* asset = snap->findAsset (activeSource); asset != nullptr && ! activeHasCues)
+    {
+        snap->hasFallback = true;
+        snap->fallback.source = activeSource;
+        snap->fallback.range = { 0, asset->lengthInFrames() };
+    }
+
+    instrument.publish (std::move (snap));
 }
 
 //==============================================================================
 void SampleXProcessor::commitCueChange (core::CueCollection before, const char* description)
 {
     history.commit (std::move (before), description);
+    rebuildInstrument();
     ++revision;
     refreshStateCache();
 }
 
 std::optional<core::CueId> SampleXProcessor::addCue (core::SourceRange range)
 {
+    endCueEditGesture();
+
     auto before = cues;
     const auto id = cues.addCue (activeSource, range.start, range.end, sources.lengthOf (activeSource));
 
@@ -138,6 +171,8 @@ std::optional<core::CueId> SampleXProcessor::addCue (core::SourceRange range)
 
 bool SampleXProcessor::deleteCue (core::CueId id)
 {
+    endCueEditGesture();
+
     auto before = cues;
 
     if (! cues.removeCue (id))
@@ -152,6 +187,8 @@ bool SampleXProcessor::deleteCue (core::CueId id)
 
 bool SampleXProcessor::toggleCueLock (core::CueId id)
 {
+    endCueEditGesture();
+
     const auto* cue = cues.find (id);
 
     if (cue == nullptr)
@@ -164,8 +201,51 @@ bool SampleXProcessor::toggleCueLock (core::CueId id)
     return true;
 }
 
+bool SampleXProcessor::setCuePlayback (core::CueId id, const core::CuePlayback& playback)
+{
+    const auto* cue = cues.find (id);
+
+    if (cue == nullptr || cue->playback == playback)
+        return false;
+
+    auto before = cues;
+
+    if (! cues.setPlayback (id, playback))
+        return false;
+
+    if (gestureBefore)
+    {
+        rebuildInstrument(); // audible immediately, committed in endCueEditGesture()
+        ++revision;
+        return true;
+    }
+
+    commitCueChange (std::move (before), "Edit cue playback");
+    return true;
+}
+
+void SampleXProcessor::beginCueEditGesture()
+{
+    if (! gestureBefore)
+        gestureBefore = cues;
+}
+
+void SampleXProcessor::endCueEditGesture()
+{
+    if (! gestureBefore)
+        return;
+
+    auto before = std::move (*gestureBefore);
+    gestureBefore.reset();
+
+    if (! (before == cues))
+        commitCueChange (std::move (before), "Edit cue playback");
+}
+
 bool SampleXProcessor::undo()
 {
+    endCueEditGesture();
+
     auto restored = history.undo (cues);
 
     if (! restored)
@@ -176,6 +256,7 @@ bool SampleXProcessor::undo()
     if (cues.find (selectedCue) == nullptr)
         selectedCue = {};
 
+    rebuildInstrument();
     ++revision;
     refreshStateCache();
     return true;
@@ -183,6 +264,8 @@ bool SampleXProcessor::undo()
 
 bool SampleXProcessor::redo()
 {
+    endCueEditGesture();
+
     auto restored = history.redo (cues);
 
     if (! restored)
@@ -193,6 +276,7 @@ bool SampleXProcessor::redo()
     if (cues.find (selectedCue) == nullptr)
         selectedCue = {};
 
+    rebuildInstrument();
     ++revision;
     refreshStateCache();
     return true;
@@ -219,12 +303,12 @@ void SampleXProcessor::pollBackgroundWork()
 
     if (sources.poll())
     {
+        rebuildInstrument(); // a source became playable (or failed)
         ++revision;
         refreshStateCache(); // fingerprints become known once files are opened
     }
 
-    publishActiveAsset();
-    assets.collectGarbage();
+    instrument.collectGarbage();
 }
 
 void SampleXProcessor::refreshStateCache()
@@ -236,12 +320,13 @@ void SampleXProcessor::refreshStateCache()
 
 void SampleXProcessor::applyState (const ProjectState& state)
 {
+    gestureBefore.reset();
     sources.restore (state.sources);
     cues = state.cues;
     history.clear();
     selectedCue = {};
     activeSource = state.activeSource;
-    publishActiveAsset();
+    rebuildInstrument();
     ++revision;
     refreshStateCache();
 }

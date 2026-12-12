@@ -31,6 +31,46 @@ struct AssetId
 /** Cue colour palette from docs/DESIGN_SYSTEM.md (cue families). */
 inline constexpr std::uint32_t cuePalette[] = { 0xffd78148, 0xff8ca878, 0xff6d9d9f, 0xffc2775d, 0xffd9b45a, 0xff9a86b8 };
 
+/** How a cue reacts to note-on / note-off. */
+enum class PlayMode : std::uint8_t
+{
+    gate,        // plays while the note is held, release on note-off
+    oneShot,     // plays to the end, note-off ignored
+    toggle,      // first note starts, next note stops
+    loopHold,    // loops the loop region while held
+    loopToggle,  // loops until the next note
+};
+
+enum class LoopDirection : std::uint8_t { forward, pingPong };
+
+/** Per-cue playback settings. Values are validated by sanitise(). */
+struct CuePlayback
+{
+    PlayMode mode = PlayMode::gate;
+    LoopDirection loopDirection = LoopDirection::forward;
+    bool reverse = false;
+    bool mono = false;              // true: a new trigger fades the previous voice of this cue
+    float gainDb = 0.0f;            // -60 .. +12
+    float pan = 0.0f;               // -1 .. +1
+    float pitchSemitones = 0.0f;    // -48 .. +48 (coupled tape-style until Elastic, Phase 8)
+    float fineCents = 0.0f;         // -100 .. +100
+    float attackMs = 1.0f;          // >= 0.5 to avoid clicks
+    float decayMs = 0.0f;
+    float sustain = 1.0f;           // 0 .. 1
+    float releaseMs = 15.0f;        // >= 1
+    float edgeFadeMs = 1.0f;        // short fade at the cue end to avoid clicks, 0 .. 50
+    float loopCrossfadeMs = 5.0f;   // 0 .. 500
+    float velocitySensitivity = 1.0f; // 0 = fixed level, 1 = full velocity
+    std::int64_t loopStart = -1;    // -1 = cue start (source frames)
+    std::int64_t loopEnd = -1;      // -1 = cue end
+    int chokeGroup = 0;             // 0 = none, 1 .. 16
+    int midiNote = -1;              // -1 = not mapped, 0 .. 127
+    int midiChannel = 0;            // 0 = any, 1 .. 16
+
+    void sanitise() noexcept;
+    friend bool operator== (const CuePlayback&, const CuePlayback&) = default;
+};
+
 /** A cue is an independent playable region of a source asset.
     It is not a marker between two slices: cues may overlap, share start positions
     or reference identical regions with different settings. */
@@ -42,6 +82,7 @@ struct Cue
     std::string name;
     std::uint32_t colourArgb = cuePalette[0];
     bool locked = false;
+    CuePlayback playback;
 
     friend bool operator== (const Cue&, const Cue&) = default;
 };
@@ -71,6 +112,12 @@ public:
     bool setLocked (CueId id, bool locked);
     bool setName (CueId id, std::string name);
     bool setColour (CueId id, std::uint32_t argb);
+
+    /** Replaces the playback settings (sanitised). Fails for locked cues. */
+    bool setPlayback (CueId id, CuePlayback playback);
+
+    /** Lowest MIDI note >= firstNote that no cue uses yet, or -1. */
+    [[nodiscard]] int findFreeNote (int firstNote = 36) const noexcept;
 
     /** Re-points all cues to a new asset id (e.g. after relinking a missing file). */
     void reassignSource (AssetId from, AssetId to);

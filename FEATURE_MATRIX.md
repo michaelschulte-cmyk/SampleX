@@ -25,10 +25,11 @@ Geplant → In Entwicklung → Implementiert → Gebaut → Automatisch getestet
 | MIDI | Live Chop (D) | 6 | Geplant | – |
 | MIDI | Slice/Chromatic/Hybrid/Layer | 6 | Geplant | – |
 | MIDI | MIDI Learn, Banken, Velocity-Kurven | 6 | Geplant | – |
-| Voice | Sample-genaues Triggern | 5 | Automatisch getestet (Vorhör-Player) | tests/plugin: Note bei Sample 100 |
-| Voice | Gate/One-Shot/Toggle/Loop/Ping-Pong/Retrigger/Legato | 5 | Geplant | – |
-| Voice | Choke Groups, Stealing klickfrei | 5 | Geplant | – |
-| Voice | 128 Stimmen (leichte Konfiguration) | 5 | Geplant | – |
+| Voice | Sample-genaues Triggern | 5 | Automatisch getestet | tests/plugin + tests/core: Blockgrößen-Invarianz |
+| Voice | Gate/One-Shot/Toggle/Loop/Ping-Pong/Reverse/Mono-Retrigger | 5 | Automatisch getestet | tests/core/VoiceEngineTests.cpp |
+| Voice | Legato | 5 | Verschoben | – |
+| Voice | Choke Groups, Stealing klickfrei, Sustain, Panic | 5 | Automatisch getestet | tests/core/VoiceEngineTests.cpp |
+| Voice | 128 Stimmen | 5 | Automatisch getestet (Grenze), CPU nicht gemessen | tests/core: 300 Anschläge |
 | Voice | Multi-Out | 5 | Geplant | – |
 | Elastic | Unabhängig Pitch/Speed | 8 | Geplant | – |
 | Elastic | Stretch-Modi (Pure HD … Granular, Auto) | 8 | Geplant | – |
