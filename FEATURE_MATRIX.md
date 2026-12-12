@@ -37,7 +37,7 @@ Geplant → In Entwicklung → Implementiert → Gebaut → Automatisch getestet
 | Elastic | Weitere Modi (Percussive, Granular, Auto) | 8+ | Offen | – |
 | Elastic | Fit to Length, Host-Sync | 8 | Geplant | – |
 | Elastic | Formant | 8 | Geplant | – |
-| SmartCut | Onset/Transient | 9 | Geplant | – |
+| SmartCut | Onset/Transient + Equal/Beat-Grid, Vorschau, Cues anlegen | 9 | Automatisch getestet (synthetisch) | tests/core [smartcut], tests/plugin [smartcut] |
 | SmartCut | BPM/Beat/Downbeat | 9 | Geplant | – |
 | SmartCut | Tonart/Grundton | 9 | Geplant | – |
 | SmartCut | Find Samples / Smart Discovery | 9 | Geplant | – |

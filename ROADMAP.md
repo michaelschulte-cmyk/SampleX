@@ -50,7 +50,7 @@ Referenzprodukten und historischen Samplern, Lizenzlage, Doku-Gerüst.
 - Fit to Length, BPM-Sync, Half/Double-Time, per-Cue-Override.
 - **Gate**: Algorithmuswahl mit Messdaten + Hörtest belegt.
 
-## Phase 9 – SmartCut-Analyse
+## Phase 9 – SmartCut-Analyse ✅ erste Stufe (Onsets, Raster, Beat-Grid; Tempo-/Tonart-Erkennung und Evaluation auf echtem Material offen)
 - Onsets, Tempo/Beats, Downbeats, Tonart/Grundton, Phrasen; Find Samples.
 - Offline-Thread, ehrliche Unsicherheit, sofortige Korrektur.
 - **Gate**: Evaluation auf legal beschafftem, annotiertem Material.

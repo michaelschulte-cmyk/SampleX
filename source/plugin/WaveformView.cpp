@@ -191,6 +191,27 @@ void WaveformView::paint (juce::Graphics& g)
 
         drawCues (g);
 
+        // SmartCut preview.
+        if (cutPreviewRange)
+        {
+            const float top = static_cast<float> (mainArea.getY()), bottom = static_cast<float> (mainArea.getBottom());
+            g.setColour (theme::ledAmber.withAlpha (0.9f));
+            const float dash[] = { 5.0f, 3.0f };
+
+            for (const auto pos : cutPreview)
+            {
+                if (pos < viewStart || pos >= viewStart + viewLength)
+                    continue;
+                const auto x = positionToX (static_cast<double> (pos));
+                g.drawDashedLine ({ x, top, x, bottom }, dash, 2, 1.5f);
+            }
+
+            g.setColour (theme::ledAmber.withAlpha (0.5f));
+            for (const auto edge : { cutPreviewRange->start, cutPreviewRange->end })
+                if (edge >= viewStart && edge <= viewStart + viewLength)
+                    g.drawVerticalLine (juce::roundToInt (positionToX (static_cast<double> (edge))), top, bottom);
+        }
+
         // Playback cursors (one per sounding voice).
         g.setColour (theme::ledAmber);
 
@@ -230,6 +251,13 @@ void WaveformView::paint (juce::Graphics& g)
         g.setColour (theme::ledAmber.withAlpha (0.8f));
         g.drawRoundedRectangle (mainArea.toFloat().reduced (1.0f), 6.0f, 2.0f);
     }
+}
+
+void WaveformView::setCutPreview (std::vector<core::SamplePosition> cuts, std::optional<core::SourceRange> range)
+{
+    cutPreview = std::move (cuts);
+    cutPreviewRange = range;
+    repaint();
 }
 
 void WaveformView::drawCues (juce::Graphics& g)

@@ -1,4 +1,6 @@
 #include "PluginProcessor.h"
+
+#include "samplex/core/SmartCut.h"
 #include "PluginEditor.h"
 
 namespace samplex
@@ -53,7 +55,11 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     // Host tempo for sync cues (0 when the host gives none).
     if (auto* hostPlayHead = getPlayHead())
         if (const auto position = hostPlayHead->getPosition())
-            voices.setTempo (position->getBpm().orFallback (0.0));
+        {
+            const auto bpm = position->getBpm().orFallback (0.0);
+            voices.setTempo (bpm);
+            hostTempo.store (bpm, std::memory_order_relaxed);
+        }
 
     // Note-ons go through learn and live chop first: while armed, notes are captured, not played.
     auto handleNoteOn = [this, snapshot] (int channel, int note, float velocity)
@@ -522,6 +528,105 @@ void SampleXProcessor::finishLiveChop()
         selectedCue = last;
         commitCueChange (std::move (before), "Live chop");
     }
+}
+
+//==============================================================================
+core::SourceRange SampleXProcessor::smartCutRange (const SmartCutRequest& request) const
+{
+    const auto len = sources.lengthOf (activeSource);
+    auto range = request.range.value_or (core::SourceRange { 0, len });
+    range.start = juce::jlimit<core::SamplePosition> (0, len, range.start);
+    range.end = juce::jlimit<core::SamplePosition> (range.start, len, range.end);
+    return range;
+}
+
+std::vector<core::SamplePosition> SampleXProcessor::analyseSmartCut (const SmartCutRequest& request) const
+{
+    const auto* slot = getActiveSlot();
+
+    if (slot == nullptr || slot->asset == nullptr || ! slot->asset->isComplete())
+        return {};
+
+    auto resolved = request;
+    resolved.range = smartCutRange (request);
+    if (resolved.bpm <= 0.0)
+        resolved.bpm = getHostTempo();
+    return computeSmartCut (*slot->asset, resolved);
+}
+
+std::vector<core::SamplePosition> SampleXProcessor::computeSmartCut (const core::AudioAsset& asset, const SmartCutRequest& request)
+{
+    const auto range = request.range.value_or (core::SourceRange { 0, asset.framesAvailable() });
+
+    switch (request.mode)
+    {
+        case SmartCutMode::transients:
+        {
+            core::SmartCutSettings settings;
+            settings.sensitivity = request.sensitivity;
+            auto cuts = core::SmartCut::findOnsets (asset, range, settings);
+            // A hit right at the range start is the start of the first slice, not a cut.
+            cuts.erase (std::remove_if (cuts.begin(), cuts.end(), [&] (auto c) { return c - range.start < 64; }), cuts.end());
+            return cuts;
+        }
+        case SmartCutMode::equal:
+            return core::SmartCut::equalCuts (range, request.slices);
+        case SmartCutMode::beats:
+            return core::SmartCut::beatCuts (range, asset.sampleRate(), request.bpm > 0.0 ? request.bpm : 120.0, request.beats);
+    }
+
+    return {};
+}
+
+std::vector<core::SourceRange> SampleXProcessor::smartCutSlices (core::SourceRange range, const std::vector<core::SamplePosition>& cuts, bool skipSilent) const
+{
+    auto slices = core::SmartCut::cutsToRanges (range, cuts);
+    const auto* slot = getActiveSlot();
+
+    if (! skipSilent || slot == nullptr || slot->asset == nullptr)
+        return slices;
+
+    const auto& a = *slot->asset;
+    const auto isSilent = [&a] (core::SourceRange r)
+    {
+        for (int c = 0; c < a.numChannels(); ++c)
+            for (auto i = r.start; i < std::min (r.end, a.framesAvailable()); ++i)
+                if (std::abs (a.channel (c)[i]) > 0.001f) // -60 dBFS
+                    return false;
+        return true;
+    };
+
+    slices.erase (std::remove_if (slices.begin(), slices.end(), isSilent), slices.end());
+    return slices;
+}
+
+int SampleXProcessor::applySmartCut (core::SourceRange range, const std::vector<core::SamplePosition>& cuts, bool skipSilent)
+{
+    endCueEditGesture();
+
+    const auto len = sources.lengthOf (activeSource);
+    if (len <= 0 || range.isEmpty())
+        return 0;
+
+    auto before = cues;
+    core::CueId first;
+    int made = 0;
+
+    for (const auto& r : smartCutSlices (range, cuts, skipSilent))
+        if (const auto id = cues.addCue (activeSource, r.start, r.end, len))
+        {
+            if (! first.isValid())
+                first = *id;
+            ++made;
+        }
+
+    if (made > 0)
+    {
+        selectedCue = first;
+        commitCueChange (std::move (before), "SmartCut");
+    }
+
+    return made;
 }
 
 void SampleXProcessor::padPressed (int note, float velocity)

@@ -96,6 +96,34 @@ public:
     [[nodiscard]] bool isLiveChopping() const noexcept { return chopping; }
     [[nodiscard]] size_t getNumChopMarks() const noexcept { return chopMarks.size(); }
 
+    // SmartCut (Phase 9, message thread) ---------------------------------------------
+    enum class SmartCutMode { transients, equal, beats };
+    struct SmartCutRequest
+    {
+        SmartCutMode mode = SmartCutMode::transients;
+        std::optional<core::SourceRange> range;   // empty = whole active source
+        float sensitivity = 0.5f;
+        int slices = 8;
+        double beats = 1.0;
+        double bpm = 0.0;                        // 0 = host tempo, else 120
+    };
+    /** Cut positions for the active source (nothing is changed). Empty while the source is
+        still loading. */
+    [[nodiscard]] std::vector<core::SamplePosition> analyseSmartCut (const SmartCutRequest&) const;
+    /** The analysis itself, safe on any thread: range and bpm must already be resolved
+        (bpm 0 = 120). Used by the GUI's background analysis for long files. */
+    [[nodiscard]] static std::vector<core::SamplePosition> computeSmartCut (const core::AudioAsset&, const SmartCutRequest&);
+    /** Range a request works on: the given one clipped to the source, or the whole source. */
+    [[nodiscard]] core::SourceRange smartCutRange (const SmartCutRequest&) const;
+    /** Turns the cuts into cues on the next free notes, as one undo step. Returns how many.
+        With skipSilent, slices that never rise above -60 dBFS (lead-in silence before the
+        first hit) are left out. */
+    int applySmartCut (core::SourceRange range, const std::vector<core::SamplePosition>& cuts, bool skipSilent = false);
+    /** The slices applySmartCut would create. */
+    [[nodiscard]] std::vector<core::SourceRange> smartCutSlices (core::SourceRange range, const std::vector<core::SamplePosition>& cuts, bool skipSilent) const;
+    /** Last tempo the host reported, 0 if none. */
+    [[nodiscard]] double getHostTempo() const noexcept { return hostTempo.load (std::memory_order_relaxed); }
+
     /** Pads in the GUI. Velocity 0..1. */
     void padPressed (int note, float velocity);
     void padReleased (int note);
@@ -200,6 +228,7 @@ private:
 
     std::atomic<float> cpuLoad { 0.0f }, peakL { 0.0f }, peakR { 0.0f };
     std::atomic<int> soundingVoices { 0 };
+    std::atomic<double> hostTempo { 0.0 };
     juce::SmoothedValue<float> gainSmoother { 1.0f };
     double currentSampleRate = 48000.0;
     float lastSavedOutputDb = 0.0f;

@@ -47,6 +47,9 @@ public:
     [[nodiscard]] std::optional<core::SourceRange> getSelection() const noexcept { return selection; }
     void clearSelection() { selection.reset(); repaint(); }
 
+    /** SmartCut preview: dashed cut lines and the analysed range. Empty clears it. */
+    void setCutPreview (std::vector<core::SamplePosition> cuts, std::optional<core::SourceRange> range);
+
     /** Lane assignment for overlapping cues: greedy, in start order. Exposed for tests. */
     static std::vector<int> assignLanes (const std::vector<const core::Cue*>& cuesSortedByStart);
 
@@ -81,7 +84,9 @@ private:
     std::uint64_t lastSource = 0;
     bool dragHover = false;
     std::vector<core::MinMax> scratch;
-    std::vector<juce::Colour> columnColour; // waveform colour per pixel column (cue colours)
+    std::vector<juce::Colour> columnColour;
+    std::vector<core::SamplePosition> cutPreview;
+    std::optional<core::SourceRange> cutPreviewRange; // waveform colour per pixel column (cue colours)
 
     struct CueBar { core::CueId id; juce::Rectangle<float> bounds; };
     std::vector<CueBar> cueBars; // hit-testing, rebuilt on paint

@@ -29,6 +29,7 @@ target_sources(SampleX PRIVATE
     StateSerializer.cpp
     WaveformView.cpp
     CuePanel.cpp
+    SmartCutPanel.cpp
     PadGrid.cpp
     Theme.cpp
     LookAndFeel.cpp)

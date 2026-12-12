@@ -5,7 +5,9 @@ Status: Gerüst (angelegt Phase 1, ausgearbeitet in Phase 1).
 - Pads aus der GUI wirken am Blockanfang (nicht sample-genau, wie jeder Mausklick). MIDI ist sample-genau.
 - Pad-Noten fest (A–D = 36–99); CC-Learn für Parameter fehlt noch.
 - Ziehen aus einer bestehenden Markierung heraus bedeutet „auf Pad ziehen“; neue Markierung darin mit Alt/Option-Ziehen.
-- Tonhöhe ist gekoppelt (schneller = höher); getrennte Zeit/Tonhöhe erst mit Elastic (Phase 8).
+- Tonhöhe ist im Zeitmodus „Tape“ gekoppelt; „Elastic“/„Sync“ trennen Zeit und Tonhöhe (Phase 8).
+- SmartCut nur auf synthetischem Material gemessen; keine Tempo-/Tonart-Erkennung (Beat-Grid nutzt Host-Tempo, ohne Host 120 BPM).
+- SmartCut-Hintergrundanalyse langer Dateien lässt sich nicht abbrechen (Ergebnis wird verworfen, Rechenzeit läuft zu Ende).
 - Legato und Multi-Out fehlen noch. Keine CPU-Messung der Voice-Engine auf echter Hardware.
 - Cue-Änderungen gelten ab dem nächsten Anschlag, nicht für schon klingende Stimmen.
 - Loop-Start/-Ende sind im Datenmodell und Projektformat vorhanden, aber noch nicht in der GUI einstellbar (Standard: ganzer Cue).

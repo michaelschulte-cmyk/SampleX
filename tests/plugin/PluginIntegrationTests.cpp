@@ -792,3 +792,134 @@ TEST_CASE ("overlapping cues get separate lanes", "[plugin][gui]")
     const auto lanes = WaveformView::assignLanes (sorted);
     CHECK (lanes == std::vector<int> { 0, 1, 2, 0 });
 }
+
+//==============================================================================
+namespace
+{
+    /** Stereo WAV with decaying noise hits at the given frames, silence before the first. */
+    juce::File writeHitsFile (const juce::String& name, const std::vector<int>& hits, int frames)
+    {
+        auto file = tempDir().getChildFile (name);
+        file.deleteFile();
+        juce::AudioBuffer<float> buf (2, frames);
+        buf.clear();
+        juce::Random rng (7);
+
+        for (const auto h : hits)
+            for (int i = 0; h + i < frames && i < 9600; ++i)
+            {
+                const auto env = static_cast<float> (std::exp (-i / (testRate * 0.03)));
+                const float v = 0.7f * env * (rng.nextFloat() * 2.0f - 1.0f);
+                buf.addSample (0, h + i, v);
+                buf.addSample (1, h + i, v);
+            }
+
+        juce::WavAudioFormat wav;
+        auto stream = std::make_unique<juce::FileOutputStream> (file);
+        REQUIRE (stream->openedOk());
+        const auto options = juce::AudioFormatWriterOptions{}.withSampleRate (testRate).withNumChannels (2).withBitsPerSample (24);
+        std::unique_ptr<juce::OutputStream> out (std::move (stream));
+        auto writer = wav.createWriterFor (out, options);
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, frames));
+        return file;
+    }
+}
+
+TEST_CASE ("SmartCut turns detected hits into cues as one undo step", "[plugin][smartcut]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    const std::vector<int> hits { 6000, 18000, 30000, 42000 };
+    SampleXProcessor p;
+    p.prepareToPlay (testRate, 512);
+    p.loadFile (writeHitsFile ("hits.wav", hits, 54000));
+    REQUIRE (waitForAsset (p) != nullptr);
+
+    SampleXProcessor::SmartCutRequest request;
+    const auto cuts = p.analyseSmartCut (request);
+    REQUIRE (cuts.size() == hits.size());
+    for (size_t i = 0; i < hits.size(); ++i)
+    {
+        CHECK (cuts[i] <= hits[i]);                                  // never inside the attack
+        CHECK (cuts[i] >= hits[i] - static_cast<int> (testRate * 0.002)); // at most 2 ms early
+    }
+
+    // The silent lead-in is left out: four cues, one per hit, on consecutive free notes.
+    const auto made = p.applySmartCut (p.smartCutRange (request), cuts, true);
+    CHECK (made == 4);
+    REQUIRE (p.getCues().cues().size() == 4);
+
+    std::vector<int> notes;
+    for (const auto& c : p.getCues().cues())
+        notes.push_back (c.playback.midiNote);
+    CHECK (notes == std::vector<int> { 36, 37, 38, 39 });
+    CHECK (p.getCues().cues().back().range.end == 54000);
+
+    // One undo step removes all of them.
+    CHECK (p.undo());
+    CHECK (p.getCues().cues().empty());
+    CHECK (p.redo());
+    CHECK (p.getCues().cues().size() == 4);
+}
+
+TEST_CASE ("SmartCut equal slices and beat grid work on a selection", "[plugin][smartcut]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    SampleXProcessor p;
+    p.prepareToPlay (testRate, 512);
+    p.loadFile (writeHitsFile ("grid.wav", { 0 }, 96000));
+    REQUIRE (waitForAsset (p) != nullptr);
+
+    SampleXProcessor::SmartCutRequest eq;
+    eq.mode = SampleXProcessor::SmartCutMode::equal;
+    eq.slices = 4;
+    eq.range = core::SourceRange { 8000, 48000 };
+    CHECK (p.analyseSmartCut (eq) == std::vector<core::SamplePosition> { 18000, 28000, 38000 });
+    CHECK (p.applySmartCut (p.smartCutRange (eq), p.analyseSmartCut (eq)) == 4);
+
+    // Without a host the beat grid uses 120 BPM: one beat = 0.5 s.
+    SampleXProcessor::SmartCutRequest beats;
+    beats.mode = SampleXProcessor::SmartCutMode::beats;
+    beats.beats = 1.0;
+    const auto beatCuts = p.analyseSmartCut (beats);
+    const auto beat = static_cast<core::SamplePosition> (testRate * 0.5);
+    REQUIRE (! beatCuts.empty());
+    CHECK (beatCuts[0] == beat);
+
+    // A range past the end is clipped to the file.
+    SampleXProcessor::SmartCutRequest outside = eq;
+    outside.range = core::SourceRange { 90000, 200000 };
+    CHECK (p.smartCutRange (outside).end == 96000);
+}
+
+TEST_CASE ("editor shows the SmartCut panel and its preview", "[plugin][gui][smartcut]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    SampleXProcessor p;
+    p.loadFile (writeHitsFile ("guicut.wav", { 4000, 14000, 24000, 34000, 44000, 54000, 64000, 74000 }, 90000));
+    REQUIRE (waitForAsset (p) != nullptr);
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    auto* ed = dynamic_cast<SampleXEditor*> (editor.get());
+    REQUIRE (ed != nullptr);
+    editor->setSize (SampleXEditor::baseWidth, SampleXEditor::baseHeight);
+
+    ed->toggleSmartCut();
+    CHECK (ed->getSmartCutPanel().isOpen());
+    CHECK (ed->getSmartCutPanel().getCuts().size() == 8);
+    CHECK (p.smartCutSlices (p.smartCutRange ({}), ed->getSmartCutPanel().getCuts(), true).size() == 8);
+    auto image = editor->createComponentSnapshot (editor->getLocalBounds());
+    CHECK (image.isValid());
+
+    if (auto outPath = juce::SystemStats::getEnvironmentVariable ("SAMPLEX_SNAPSHOT", {}); outPath.isNotEmpty())
+    {
+        juce::File out (outPath.replace (".png", "-smartcut.png"));
+        out.deleteFile();
+        juce::FileOutputStream stream (out);
+        juce::PNGImageFormat().writeImageToStream (image, stream);
+    }
+
+    ed->getSmartCutPanel().applyNow();
+    CHECK_FALSE (ed->getSmartCutPanel().isOpen());
+    CHECK (p.getCues().cues().size() == 8);
+}

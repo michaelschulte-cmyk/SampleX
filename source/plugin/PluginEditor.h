@@ -5,6 +5,7 @@
 #include "CuePanel.h"
 #include "LookAndFeel.h"
 #include "PadGrid.h"
+#include "SmartCutPanel.h"
 #include "Theme.h"
 #include "WaveformView.h"
 
@@ -43,6 +44,9 @@ public:
 
     void setEdition (theme::Edition);
     void setUiScale (float scale);
+    /** Opens or closes the SmartCut panel (toolbar button). */
+    void toggleSmartCut();
+    [[nodiscard]] SmartCutPanel& getSmartCutPanel() noexcept { return smartCutPanel; }
 
 private:
     struct Content final : public juce::Component
@@ -71,11 +75,12 @@ private:
 
     WaveformView waveform;
     CuePanel cuePanel;
+    SmartCutPanel smartCutPanel;
     PadGrid pads;
 
     juce::TextButton loadButton { "Load" }, prevSourceButton { "<" }, nextSourceButton { ">" },
         relinkButton { "Relink..." }, addCueButton { "Add Cue" }, deleteButton { "Delete" }, lockButton { "Lock" },
-        undoButton { "Undo" }, redoButton { "Redo" }, chopButton { "Live Chop" },
+        undoButton { "Undo" }, redoButton { "Redo" }, chopButton { "Live Chop" }, smartCutButton { "SmartCut" },
         heritageButton { "Heritage" }, midnightButton { "Midnight" };
     juce::TextButton bankButtons[4];
     juce::ComboBox sourceBox, keyModeBox, scaleBox;

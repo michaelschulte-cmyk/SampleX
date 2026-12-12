@@ -3,7 +3,8 @@ add_library(samplex_core STATIC
     src/Cue.cpp
     src/AudioAsset.cpp
     src/PeakCache.cpp
-    src/VoiceEngine.cpp)
+    src/VoiceEngine.cpp
+    src/SmartCut.cpp)
 
 add_library(samplex::core ALIAS samplex_core)
 

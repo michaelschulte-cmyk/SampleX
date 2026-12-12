@@ -28,7 +28,7 @@ namespace
 }
 
 SampleXEditor::SampleXEditor (SampleXProcessor& p)
-    : AudioProcessorEditor (p), processor (p), waveform (p), cuePanel (p), pads (p)
+    : AudioProcessorEditor (p), processor (p), waveform (p), cuePanel (p), smartCutPanel (p, waveform), pads (p)
 {
     theme::apply (preferences().getIntValue ("edition", 0) == 1 ? theme::Edition::midnight : theme::Edition::heritage);
     lookAndFeel.refreshColours();
@@ -38,17 +38,18 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
     addAndMakeVisible (content);
     content.addAndMakeVisible (waveform);
     content.addAndMakeVisible (cuePanel);
+    content.addChildComponent (smartCutPanel);
     content.addAndMakeVisible (pads);
 
     for (auto* b : { &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton, &deleteButton,
-                     &lockButton, &undoButton, &redoButton, &chopButton, &heritageButton, &midnightButton })
+                     &lockButton, &undoButton, &redoButton, &chopButton, &smartCutButton, &heritageButton, &midnightButton })
     {
         b->setWantsKeyboardFocus (false);
         content.addAndMakeVisible (*b);
     }
 
     for (auto* b : { &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton, &deleteButton,
-                     &lockButton, &undoButton, &redoButton, &chopButton })
+                     &lockButton, &undoButton, &redoButton, &chopButton, &smartCutButton })
         darkKey (*b);
 
     loadButton.onClick = [this] { openFileChooser (false); };
@@ -83,6 +84,15 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
             processor.stopLiveChop();
         else
             processor.startLiveChop();
+    };
+
+    smartCutButton.setTooltip ("Cut the file (or the selection) at its hits, into equal slices or on the beat grid.");
+    smartCutButton.setClickingTogglesState (false);
+    smartCutButton.onClick = [this] { toggleSmartCut(); };
+    smartCutPanel.onClosed = [this]
+    {
+        cuePanel.setVisible (true);
+        smartCutButton.setToggleState (false, juce::dontSendNotification);
     };
 
     heritageButton.setTooltip ("Heritage edition (ivory)");
@@ -261,6 +271,8 @@ void SampleXEditor::layoutContent()
         }
         t.removeFromLeft (8);
         chopButton.setBounds (t.removeFromLeft (110));
+        t.removeFromLeft (6);
+        smartCutButton.setBounds (t.removeFromLeft (100));
 
         relinkButton.setBounds (t.removeFromRight (96));
         t.removeFromRight (12);
@@ -275,6 +287,7 @@ void SampleXEditor::layoutContent()
         w.removeFromBottom (8);
         waveform.setBounds (w);
         cuePanel.setBounds (stripArea);
+        smartCutPanel.setBounds (stripArea);
     }
 
     // Performance zone: banks | pads | output.
@@ -466,8 +479,19 @@ bool SampleXEditor::keyPressed (const juce::KeyPress& key)
     if (cmd && (key.getKeyCode() == 'Y' || ch == 'y'))
         return processor.redo();
 
+    if (key == juce::KeyPress::escapeKey && smartCutPanel.isOpen())
+    {
+        smartCutPanel.close();
+        return true;
+    }
+
     if (! cmd && (ch == 'c' || key == juce::KeyPress::returnKey))
     {
+        if (smartCutPanel.isOpen() && key == juce::KeyPress::returnKey)
+        {
+            smartCutPanel.applyNow();
+            return true;
+        }
         addCueFromSelection();
         return true;
     }
@@ -533,6 +557,19 @@ void SampleXEditor::selectNeighbourCue (int direction)
     processor.selectCue (list[static_cast<size_t> (index)]->id);
 }
 
+void SampleXEditor::toggleSmartCut()
+{
+    if (smartCutPanel.isOpen())
+    {
+        smartCutPanel.close();
+        return;
+    }
+
+    cuePanel.setVisible (false);
+    smartCutButton.setToggleState (true, juce::dontSendNotification);
+    smartCutPanel.open();
+}
+
 void SampleXEditor::addCueFromSelection()
 {
     if (const auto sel = waveform.getSelection())
@@ -554,6 +591,7 @@ void SampleXEditor::timerCallback()
     }
 
     addCueButton.setEnabled (waveform.getSelection().has_value());
+    smartCutPanel.poll();
     pads.updateLights();
 
     // Meters: fast attack, ~20 dB/s fall, 1 s peak hold decay.

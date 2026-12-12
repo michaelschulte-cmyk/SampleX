@@ -110,11 +110,15 @@ mit `xvfb-run -a ctest ...`). Sanitizer-Lauf: `-DSAMPLEX_BUILD_PLUGIN=OFF -DCMAK
 - Phase 8 (2026-12-12): Elastic mit Signalsmith Stretch 1.4.0 (MIT): Zeitmodi Tape/Elastic/Sync pro Cue,
   16 elastische Stimmen, Start ohne Latenz, Host-Tempo, Messtests (Länge, Tonhöhe, Samplerate),
   CPU ca. 2 %/Stimme im Container. Kein Hörtest bisher.
+- Phase 9 (2026-12-12): SmartCut erste Stufe: Transienten (Spectral Flux + Zeitbereichs-Verfeinerung,
+  Schnitt 0,25 ms vor dem Anschlag, nie danach), Equal slices, Beat-Grid (Host-Tempo), Vorschau im
+  Waveform, „Create cues“ = 1 Undo-Schritt, lange Dateien im Hintergrund. Nur synthetisch gemessen.
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
 - Michael (2026-12-12): „stelle erst alles fertig, ich teste dann“ → Phasen ohne
   Zwischenfreigabe durcharbeiten, nur bei Entscheidungen/Blockern melden.
 
 ## Exakter Fortsetzungspunkt
-Phase 9: SmartCut (Transienten-/Onset-Erkennung → Cue-Vorschläge, Nulldurchgang-Snap, Raster),
-siehe ROADMAP.md. Danach Phase 10 (Heritage/DNA), 11 (Resampling/Export), 12 (Flip regelbasiert).
+Phase 10: Heritage/DNA (inspirierte Maschinen-Charaktere, Record-/Playback-Stage), siehe ROADMAP.md.
+Danach 11 (Resampling/Export), 12 (Flip regelbasiert). Offen aus Phase 9: Tempo-/Beat-Erkennung,
+Evaluation auf echtem Material.
 Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.
