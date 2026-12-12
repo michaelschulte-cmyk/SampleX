@@ -23,7 +23,9 @@ juce_add_plugin(SampleX
 
 target_sources(SampleX PRIVATE
     PluginProcessor.cpp
-    PluginEditor.cpp)
+    PluginEditor.cpp
+    AssetLoader.cpp
+    WaveformView.cpp)
 
 target_compile_definitions(SampleX PUBLIC
     JUCE_WEB_BROWSER=0

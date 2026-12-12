@@ -84,6 +84,10 @@ Kern (`source/core`) hat keine JUCE-Abhängigkeit. Plugin-Hülle: `source/plugin
   Fehler (1 Absturz im Validator selbst bei 0 Parametern, 1 Warnung zu Zufalls-State).
   CI (GitHub Actions) grün auf Linux, macOS 15 arm64, Windows x64: Build, Tests,
   pluginval Strictness 10 (VST3), auval (AU). Phase 2 abgeschlossen. Noch nicht in einer DAW getestet.
+- Phase 3 (2026-12-12): Drag & Drop / Load, asynchrones Decoding mit sofortiger
+  Spielbarkeit, exakter Multi-Resolution-Peak-Cache, Waveform mit Zoom bis Einzelsample,
+  Vorhör-Player (jede Note spielt die Datei), State mit Dateipfad. 31 Tests grün
+  (25 Kern inkl. ASan/UBSan/TSan-Lauf, 6 Integration mit echten Dateien).
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
 
 ## Exakter Fortsetzungspunkt

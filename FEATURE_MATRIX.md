@@ -1,18 +1,18 @@
 # FEATURE_MATRIX.md – Funktionsstatus
 
-Stand: 2026-12-12 (Phase 2). Nur Plugin-Hülle und Cue-Grundmodell existieren.
+Stand: 2026-12-12 (Phase 3). Laden, Waveform und Vorhören eines Samples funktionieren.
 
 Statusstufen (nur aufsteigend, jede Stufe braucht Nachweis):
 Geplant → In Entwicklung → Implementiert → Gebaut → Automatisch getestet → Hörtest bestanden → Host-validiert → Release-bereit
 
 | Bereich | Funktion | Phase | Status | Nachweis |
 |---|---|---|---|---|
-| Import | Drag & Drop Waveform/Pads/Slots | 3 | Geplant | – |
-| Import | Async Decoding WAV/AIFF/FLAC/MP3/OGG | 3 | Geplant | – |
-| Import | Disk-Streaming großer Dateien | 3 | Geplant | – |
-| Import | Missing-File-Recovery | 4 | Geplant | – |
-| WaveX | Multi-Resolution-Peak-Cache | 3 | Geplant | – |
-| WaveX | Zoom bis Einzelsample | 3 | Geplant | – |
+| Import | Drag & Drop auf Waveform (Pads/Slots folgen) | 3 | Gebaut | Code-Pfad; nicht automatisiert per echter Drag-Geste getestet |
+| Import | Async Decoding WAV/AIFF/FLAC/MP3/OGG | 3 | Automatisch getestet | tests/plugin: WAV/AIFF/FLAC verlustfrei, OGG/MP3 geladen |
+| Import | Disk-Streaming großer Dateien | 3+ | Geplant | aktuell RAM-Limit 2 GB |
+| Import | Missing-File-Recovery | 4 | In Entwicklung | Pfad bleibt erhalten, Meldung; Suche/Neu-Verknüpfen fehlt |
+| WaveX | Multi-Resolution-Peak-Cache | 3 | Automatisch getestet | tests/core/PeakCacheTests.cpp (exakt vs. Brute Force) |
+| WaveX | Zoom bis Einzelsample | 3 | Gebaut | manuell nicht in DAW geprüft |
 | WaveX | Frequenzfarbige Waveform | 7 | Geplant | – |
 | WaveX | Spektralansicht | 7 | Geplant | – |
 | WaveX | Snap (Transient/Beat/Zero-Crossing/Cue) | 6 | Geplant | – |
@@ -25,7 +25,7 @@ Geplant → In Entwicklung → Implementiert → Gebaut → Automatisch getestet
 | MIDI | Live Chop (D) | 6 | Geplant | – |
 | MIDI | Slice/Chromatic/Hybrid/Layer | 6 | Geplant | – |
 | MIDI | MIDI Learn, Banken, Velocity-Kurven | 6 | Geplant | – |
-| Voice | Sample-genaues Triggern | 5 | Geplant | – |
+| Voice | Sample-genaues Triggern | 5 | Automatisch getestet (Vorhör-Player) | tests/plugin: Note bei Sample 100 |
 | Voice | Gate/One-Shot/Toggle/Loop/Ping-Pong/Retrigger/Legato | 5 | Geplant | – |
 | Voice | Choke Groups, Stealing klickfrei | 5 | Geplant | – |
 | Voice | 128 Stimmen (leichte Konfiguration) | 5 | Geplant | – |

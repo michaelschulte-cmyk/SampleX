@@ -60,8 +60,17 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
-      - name: Unit tests
+      - name: Install ffmpeg (Linux, for the MP3 import test)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y ffmpeg
+
+      - name: Unit and integration tests
+        if: runner.os != 'Linux'
         run: ctest --test-dir build --output-on-failure
+
+      - name: Unit and integration tests (Linux, virtual display)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ctest --test-dir build --output-on-failure
 
       - name: Download pluginval
         shell: bash

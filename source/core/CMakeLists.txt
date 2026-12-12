@@ -1,6 +1,9 @@
 add_library(samplex_core STATIC
     src/SourceRange.cpp
-    src/Cue.cpp)
+    src/Cue.cpp
+    src/AudioAsset.cpp
+    src/PeakCache.cpp
+    src/PreviewSampler.cpp)
 
 add_library(samplex::core ALIAS samplex_core)
 
@@ -13,3 +16,6 @@ if(MSVC)
 else()
     target_compile_options(samplex_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
 endif()
+
+find_package(Threads REQUIRED)
+target_link_libraries(samplex_core PUBLIC Threads::Threads)
