@@ -1,0 +1,15 @@
+add_library(samplex_core STATIC
+    src/SourceRange.cpp
+    src/Cue.cpp)
+
+add_library(samplex::core ALIAS samplex_core)
+
+target_include_directories(samplex_core PUBLIC include)
+target_compile_features(samplex_core PUBLIC cxx_std_20)
+set_target_properties(samplex_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+if(MSVC)
+    target_compile_options(samplex_core PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(samplex_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
+endif()

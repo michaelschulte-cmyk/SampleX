@@ -1,0 +1,47 @@
+set(SAMPLEX_FORMATS VST3 Standalone)
+if(APPLE)
+    list(APPEND SAMPLEX_FORMATS AU)
+endif()
+# AAX is added in Phase 14 once the Avid developer agreement and PACE signing are in place.
+
+juce_add_plugin(SampleX
+    PRODUCT_NAME "SampleX"
+    COMPANY_NAME "MZO Beatz"
+    COMPANY_WEBSITE ""
+    BUNDLE_ID "com.mzobeatz.samplex"
+    PLUGIN_MANUFACTURER_CODE Mzob
+    PLUGIN_CODE Smpx
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    VST3_CATEGORIES Instrument Sampler
+    AU_MAIN_TYPE kAudioUnitType_MusicDevice
+    FORMATS ${SAMPLEX_FORMATS})
+
+target_sources(SampleX PRIVATE
+    PluginProcessor.cpp
+    PluginEditor.cpp)
+
+target_compile_definitions(SampleX PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+target_link_libraries(SampleX
+    PRIVATE
+        samplex::core
+        juce::juce_audio_utils
+        juce::juce_audio_formats
+        juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+clap_juce_extensions_plugin(TARGET SampleX
+    CLAP_ID "com.mzobeatz.samplex"
+    CLAP_FEATURES instrument sampler stereo)

@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            os: ubuntu-24.04
+            pluginval: pluginval_Linux.zip
+          - name: macOS arm64
+            os: macos-14
+            pluginval: pluginval_macOS.zip
+          - name: Windows x64
+            os: windows-2022
+            pluginval: pluginval_Windows.zip
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build xvfb libasound2-dev libjack-jackd2-dev \
+            libcurl4-openssl-dev libfreetype-dev libfontconfig1-dev libx11-dev \
+            libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev \
+            libxrender-dev libxi-dev libwebkit2gtk-4.1-dev libegl-dev libglu1-mesa-dev mesa-common-dev
+
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: Set up MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ matrix.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Download pluginval
+        shell: bash
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/${{ matrix.pluginval }}
+          7z x -opluginval pluginval.zip > /dev/null
+
+      - name: Validate VST3 (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ./pluginval/pluginval --strictness-level 10 --validate-in-process build/source/plugin/SampleX_artefacts/Release/VST3/SampleX.vst3
+
+      - name: Validate VST3 and AU (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ./pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process build/source/plugin/SampleX_artefacts/Release/VST3/SampleX.vst3
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/source/plugin/SampleX_artefacts/Release/AU/SampleX.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aumu Smpx Mzob
+
+      - name: Validate VST3 (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: ./pluginval/pluginval.exe --strictness-level 10 --validate-in-process build/source/plugin/SampleX_artefacts/Release/VST3/SampleX.vst3
+
+      - name: Upload artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SampleX-${{ runner.os }}
+          path: |
+            build/source/plugin/SampleX_artefacts/Release/VST3
+            build/source/plugin/SampleX_artefacts/Release/CLAP
+            build/source/plugin/SampleX_artefacts/Release/AU
+            build/source/plugin/SampleX_artefacts/Release/Standalone
+          if-no-files-found: ignore

@@ -1,0 +1,60 @@
+# FEATURE_MATRIX.md – Funktionsstatus
+
+Stand: 2026-12-12 (Phase 2). Nur Plugin-Hülle und Cue-Grundmodell existieren.
+
+Statusstufen (nur aufsteigend, jede Stufe braucht Nachweis):
+Geplant → In Entwicklung → Implementiert → Gebaut → Automatisch getestet → Hörtest bestanden → Host-validiert → Release-bereit
+
+| Bereich | Funktion | Phase | Status | Nachweis |
+|---|---|---|---|---|
+| Import | Drag & Drop Waveform/Pads/Slots | 3 | Geplant | – |
+| Import | Async Decoding WAV/AIFF/FLAC/MP3/OGG | 3 | Geplant | – |
+| Import | Disk-Streaming großer Dateien | 3 | Geplant | – |
+| Import | Missing-File-Recovery | 4 | Geplant | – |
+| WaveX | Multi-Resolution-Peak-Cache | 3 | Geplant | – |
+| WaveX | Zoom bis Einzelsample | 3 | Geplant | – |
+| WaveX | Frequenzfarbige Waveform | 7 | Geplant | – |
+| WaveX | Spektralansicht | 7 | Geplant | – |
+| WaveX | Snap (Transient/Beat/Zero-Crossing/Cue) | 6 | Geplant | – |
+| CueX | Unabhängige überlappende Cues, stabile IDs | 4 | Automatisch getestet (Grundmodell) | tests/core/CueTests.cpp |
+| CueX | Undo/Redo, Lock, Gruppen, Batch | 4 | Geplant | – |
+| CueX | 128+ Cue-Slots | 4 | Geplant | – |
+| MIDI | Hold & Press Mapping (A) | 6 | Geplant | – |
+| MIDI | Pad halten + Klick (B) | 6 | Geplant | – |
+| MIDI | Region auf Pad ziehen (C) | 6 | Geplant | – |
+| MIDI | Live Chop (D) | 6 | Geplant | – |
+| MIDI | Slice/Chromatic/Hybrid/Layer | 6 | Geplant | – |
+| MIDI | MIDI Learn, Banken, Velocity-Kurven | 6 | Geplant | – |
+| Voice | Sample-genaues Triggern | 5 | Geplant | – |
+| Voice | Gate/One-Shot/Toggle/Loop/Ping-Pong/Retrigger/Legato | 5 | Geplant | – |
+| Voice | Choke Groups, Stealing klickfrei | 5 | Geplant | – |
+| Voice | 128 Stimmen (leichte Konfiguration) | 5 | Geplant | – |
+| Voice | Multi-Out | 5 | Geplant | – |
+| Elastic | Unabhängig Pitch/Speed | 8 | Geplant | – |
+| Elastic | Stretch-Modi (Pure HD … Granular, Auto) | 8 | Geplant | – |
+| Elastic | Fit to Length, Host-Sync | 8 | Geplant | – |
+| Elastic | Formant | 8 | Geplant | – |
+| SmartCut | Onset/Transient | 9 | Geplant | – |
+| SmartCut | BPM/Beat/Downbeat | 9 | Geplant | – |
+| SmartCut | Tonart/Grundton | 9 | Geplant | – |
+| SmartCut | Find Samples / Smart Discovery | 9 | Geplant | – |
+| Heritage | Heritage 60/950/1200/3000/XL (inspiriert) | 10 | Geplant | – |
+| Heritage | MZO-Charaktere | 10 | Geplant | – |
+| Heritage | DNA-Designer, Hybrid | 10 | Geplant | – |
+| Heritage | 33/45-RPM-Workflow | 10 | Geplant | – |
+| Resample | Resample → neues Asset | 11 | Geplant | – |
+| Export | Audio-/MIDI-Export, Drag-out | 11 | Geplant | – |
+| Export | Original Groove, Retrospective Capture | 11 | Geplant | – |
+| Flip AI | Regelbasierte Flip-Engine mit Seeds | 12 | Geplant | – |
+| Flip AI | Natürliche Sprache → Parameter (lokal) | 12 | Geplant | – |
+| StemX | Stem-Separation lokal | 13 | Geplant | – |
+| Format | VST3 (leere Hülle) | 2 | Gebaut (Linux) | pluginval 1.0.4, Strictness 10, bestanden (Linux) |
+| Format | AU (leere Hülle) | 2 | In Entwicklung | Erst über CI auf macOS (auval) |
+| Format | CLAP (leere Hülle) | 2 | Gebaut (Linux) | clap-validator 0.4.1: 30 bestanden, 0 echte Fehler, 1 Validator-Absturz, 1 Warnung |
+| Format | Standalone (leere Hülle) | 2 | Gebaut (Linux) | – |
+| Format | AAX | 14 | Geplant | – |
+| GUI | Heritage Edition | 7 | Geplant | – |
+| GUI | Midnight Edition | 7 | Geplant | – |
+| GUI | Skalierung/HiDPI/Resizable | 7 | Geplant | – |
+
+Wettbewerbsvergleich: siehe docs/COMPETITIVE_ANALYSIS.md.

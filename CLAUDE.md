@@ -1,0 +1,92 @@
+# CLAUDE.md – SampleX by MZO Beatz
+
+Persistente Arbeitsregeln für jede Claude-Session, die an SampleX arbeitet.
+Vor jeder Arbeit vollständig lesen. Am Ende jeder Session „Aktueller Stand“ und
+„Exakter Fortsetzungspunkt“ aktualisieren.
+
+## Produkt in einem Satz
+SampleX ist ein fokussiertes Sampling-Instrument (Plugin + Standalone):
+Drag. Drop. Chop. Map. Flip. Play. Kein DAW-im-DAW.
+
+## Prioritäten (bei jedem Zielkonflikt in dieser Reihenfolge)
+1. Workflow und Bedienbarkeit
+2. Klangqualität und DSP-Korrektheit
+3. Stabilität und Zuverlässigkeit
+4. Kreative Flexibilität
+5. Echtzeit-Performance
+6. Musikalische Intelligenz
+7. Visuelle Qualität
+8. Zusatzfunktionen
+
+## Ehrlichkeitsregeln (nicht verhandelbar)
+- Nie behaupten, Hardware oder Software gemessen/analysiert zu haben, die nicht
+  tatsächlich zugänglich war. Recherche aus öffentlichen Quellen immer als solche
+  kennzeichnen (Quelle angeben).
+- Heritage-Modelle heißen „inspiriert von“, bis Messungen an echter Hardware
+  vorliegen (siehe HARDWARE_MEASUREMENTS.md).
+- Keine erfundenen Benchmarks, CPU-Werte, Hörtestergebnisse oder Host-Kompatibilität.
+- Kein Format gilt als unterstützt, bevor es gebaut und validiert ist.
+- Keine dekorativen oder synthetischen Waveforms. Jede Waveform stammt aus echtem Audio.
+- „KI“ nur dort, wo tatsächlich ein trainiertes Modell arbeitet. Regelbasierte
+  Heuristiken heißen Heuristiken.
+- Keine Marken, Logos, Panel-Layouts oder Assets von Akai, E-mu, NI, Serato usw.
+  Gerätenamen nur beschreibend in Doku, nie als Produkt-/UI-Bezeichnung
+  (UI: „Heritage 60“, nicht „MPC60“).
+- Kein proprietärer Code, keine Firmware, keine geschützten Algorithmen kopieren.
+- Nie APIs erfinden. JUCE-/SDK-APIs gegen die offizielle Doku der gepinnten Version prüfen.
+
+## Echtzeit-Regeln (Audio-Thread ist heilig)
+Im Audio-Callback verboten: Locks/Mutex, Datei-I/O, Decoding, Netzwerk,
+unbegrenzte Allokation, GUI-Zugriffe, KI-Inferenz, Modell-Laden, unbegrenzte Analyse.
+Erlaubt: vorallokierte Puffer, unveränderliche Asset-Referenzen (atomarer
+Pointer-Tausch, verzögerte Freigabe außerhalb des Audio-Threads), bounded
+lock-free Queues (SPSC), vorab gerechnete/gecachte Stretch-Ergebnisse.
+Details: docs/REALTIME_SAFETY.md.
+
+## Architektur-Leitplanken
+- Kern-DSP unabhängig von GUI und JUCE-GUI-Modulen, einzeln testbar.
+- Cue-Positionen immer in Quell-Sample-Koordinaten (int64) speichern.
+- Ein Cue ist eine eigenständige Region mit stabiler ID, nie nur ein Marker
+  zwischen zwei Slices. Überlappungen sind erlaubt.
+- Stretch-Algorithmus und Sampler-Charakter (Heritage) sind getrennte Achsen.
+- Keine monolithischen Processor-Klassen; klare Ownership, dokumentierte Thread-Grenzen.
+- Alle Bearbeitungen nicht-destruktiv; Originalquelle nie verwerfen.
+
+## Tech-Stack (Stand Phase 1, gepinnt in Phase 2)
+- C++20, CMake ≥ 3.25, Ninja
+- JUCE 9.0.7 (neueste Version laut CHANGE_LIST.md am 2026-12-12)
+- CLAP über clap-juce-extensions (MIT), da JUCE 9.0.7 noch kein natives CLAP enthält
+- Catch2 v3 für Tests, pluginval + clap-validator + Steinberg-Validator für Formate
+- Python 3 (offline Analyse/Messwerkzeuge), optional ONNX Runtime (MIT) für lokale Inferenz
+
+## Build- und Testbefehle
+Repository: github.com/michaelschulte-cmyk/samplex (privat). Details und Validierung: BUILD.md.
+```
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+Kern (`source/core`) hat keine JUCE-Abhängigkeit. Plugin-Hülle: `source/plugin`. Tests: `tests/`.
+
+## Umgebung
+- Cloud-Container: Ubuntu 24.04, x86_64, 4 Kerne, 15 GB RAM, GCC 13.3, Clang 18.1,
+  CMake 3.28.3, Ninja 1.11.1, Python 3.13, Git 2.43. Geeignet für Linux-Builds,
+  Tests, DSP-Messungen. Kein macOS/Windows.
+- Michaels Rechner: MacBook Pro, Apple Silicon (arm64). Ziel für AU-, AAX- und
+  macOS-Builds, Signierung, Notarisierung und Host-Tests (Logic, Ableton, FL usw.).
+- Windows-Builds über CI (GitHub Actions) oder einen Windows-Rechner.
+
+## Aktueller Stand
+- Phase 1 abgeschlossen (2026-12-12): Recherche, Lizenzen, Design-Auswertung, Doku.
+- Phase 2 (2026-12-12): CMake-Gerüst, leere Plugin-Hülle (VST3, CLAP, Standalone; AU
+  nur macOS), Kern-Modul mit SourceRange + CueCollection, 12 Unit-Tests grün.
+  Linux: VST3 besteht pluginval Strictness 10; CLAP: clap-validator 0.4.1 ohne echte
+  Fehler (1 Absturz im Validator selbst bei 0 Parametern, 1 Warnung zu Zufalls-State).
+  CI-Workflow angelegt; Ergebnis von macOS/Windows noch offen.
+- Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
+
+## Exakter Fortsetzungspunkt
+1. CI-Lauf auf GitHub prüfen (macOS-AU via auval, Windows-VST3); Fehler beheben.
+2. Danach Phase 3: Audio-Asset-System (unveränderliche Assets, asynchrones Decoding),
+   Drag & Drop, Multi-Resolution-Peak-Cache. Start mit docs/AUDIO_ASSET_SYSTEM.md.
+Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.
