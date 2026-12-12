@@ -48,10 +48,10 @@ Geplant → In Entwicklung → Implementiert → Gebaut → Automatisch getestet
 | Flip AI | Regelbasierte Flip-Engine mit Seeds | 12 | Geplant | – |
 | Flip AI | Natürliche Sprache → Parameter (lokal) | 12 | Geplant | – |
 | StemX | Stem-Separation lokal | 13 | Geplant | – |
-| Format | VST3 (leere Hülle) | 2 | Gebaut (Linux) | pluginval 1.0.4, Strictness 10, bestanden (Linux) |
-| Format | AU (leere Hülle) | 2 | In Entwicklung | Erst über CI auf macOS (auval) |
+| Format | VST3 (leere Hülle) | 2 | Automatisch getestet | pluginval Strictness 10 bestanden auf Linux, macOS arm64, Windows x64 (CI) |
+| Format | AU (leere Hülle) | 2 | Automatisch getestet | auval bestanden (CI, macOS 15 arm64) |
 | Format | CLAP (leere Hülle) | 2 | Gebaut (Linux) | clap-validator 0.4.1: 30 bestanden, 0 echte Fehler, 1 Validator-Absturz, 1 Warnung |
-| Format | Standalone (leere Hülle) | 2 | Gebaut (Linux) | – |
+| Format | Standalone (leere Hülle) | 2 | Gebaut | CI Linux, macOS, Windows |
 | Format | AAX | 14 | Geplant | – |
 | GUI | Heritage Edition | 7 | Geplant | – |
 | GUI | Midnight Edition | 7 | Geplant | – |

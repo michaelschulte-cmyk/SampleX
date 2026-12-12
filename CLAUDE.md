@@ -82,11 +82,11 @@ Kern (`source/core`) hat keine JUCE-Abhängigkeit. Plugin-Hülle: `source/plugin
   nur macOS), Kern-Modul mit SourceRange + CueCollection, 12 Unit-Tests grün.
   Linux: VST3 besteht pluginval Strictness 10; CLAP: clap-validator 0.4.1 ohne echte
   Fehler (1 Absturz im Validator selbst bei 0 Parametern, 1 Warnung zu Zufalls-State).
-  CI-Workflow angelegt; Ergebnis von macOS/Windows noch offen.
+  CI (GitHub Actions) grün auf Linux, macOS 15 arm64, Windows x64: Build, Tests,
+  pluginval Strictness 10 (VST3), auval (AU). Phase 2 abgeschlossen. Noch nicht in einer DAW getestet.
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
 
 ## Exakter Fortsetzungspunkt
-1. CI-Lauf auf GitHub prüfen (macOS-AU via auval, Windows-VST3); Fehler beheben.
-2. Danach Phase 3: Audio-Asset-System (unveränderliche Assets, asynchrones Decoding),
+Phase 3: Audio-Asset-System (unveränderliche Assets, asynchrones Decoding),
    Drag & Drop, Multi-Resolution-Peak-Cache. Start mit docs/AUDIO_ASSET_SYSTEM.md.
 Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.

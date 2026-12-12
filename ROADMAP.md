@@ -8,7 +8,7 @@ Klang vor KI). Zeitangaben werden erst nach Phase 2 geschätzt.
 Umgebung geprüft, Referenzbild ausgewertet, öffentliche Recherche zu
 Referenzprodukten und historischen Samplern, Lizenzlage, Doku-Gerüst.
 
-## Phase 2 – Repository, Build, CI, leeres Plugin 🔶 (Linux erledigt, CI macOS/Windows offen)
+## Phase 2 – Repository, Build, CI, leeres Plugin ✅ (2026-12-12)
 - Git-Repo, CMake + Ninja, JUCE 9.0.7 und clap-juce-extensions gepinnt (Commit-Hash).
 - Plugin-Hülle: VST3, AU, CLAP, Standalone (Instrument, MIDI-Eingang, Stereo-Out).
 - Catch2, CI auf GitHub Actions (Linux, macOS arm64, Windows x64).

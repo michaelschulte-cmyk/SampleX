@@ -1,13 +1,13 @@
 # BUILD.md – Bauen von SampleX
 
-Status: Phase 2 (2026-12-12). Linux-Build im Container verifiziert; macOS und Windows über CI (noch nicht gelaufen).
+Status: Phase 2 (2026-12-12). Builds auf Linux (Container + CI), macOS 15 arm64 und Windows x64 (CI) grün.
 
 ## Geprüfte Umgebung (2026-12-12)
 | Umgebung | Details | Zweck |
 |---|---|---|
 | Cloud-Container | Ubuntu 24.04.5, x86_64, 4 Kerne, 15 GB RAM, GCC 13.3, Clang 18.1.3, CMake 3.28.3, Ninja 1.11.1, Python 3.13, Node 22, Git 2.43 | Linux-Builds, Tests, DSP-Messungen, Doku |
 | Michaels Mac | MacBook Pro, Apple Silicon (arm64) | AU, AAX, macOS-Builds, Signierung, Host-Tests |
-| CI (geplant) | GitHub Actions: ubuntu, macos (arm64), windows | Reproduzierbare Builds aller Formate |
+| CI | GitHub Actions: ubuntu-24.04, macos-15 (arm64), windows-2022 | Build, Tests, pluginval, auval |
 
 ## Linux-Abhängigkeiten für JUCE (laut JUCE 9.0.7 docs/Linux Dependencies.md, plus xvfb für Tests)
 libasound2-dev, libjack-jackd2-dev, libcurl4-openssl-dev, libfreetype-dev,
