@@ -21,6 +21,8 @@ struct ProjectState
     core::CueId chromaticCue;
     bool layerOnCollision = false; // false: mapping a used note takes it from the other cue
     float outputDb = 0.0f;         // output parameter (Phase 7)
+    float globalPitch = 0.0f;      // semitones, whole instrument (v5)
+    float globalFine = 0.0f;       // cents (v5)
 };
 
 /** Versioned, validating (de)serialisation of ProjectState.

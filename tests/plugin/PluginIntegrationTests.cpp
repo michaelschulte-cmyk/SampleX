@@ -1041,3 +1041,91 @@ TEST_CASE ("Heritage cues play their print and survive save and reload", "[plugi
     CHECK (h.dac == core::HeritageDac::dropSample);
     CHECK_THAT (h.driveDb, Catch::Matchers::WithinAbs (6.0, 1e-6));
 }
+
+TEST_CASE ("editor Heritage panel sets a machine on the selected cue", "[plugin][gui][heritage]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    SampleXProcessor p;
+    p.loadFile (writeHitsFile ("guiher.wav", { 4000, 24000, 44000, 64000 }, 90000));
+    REQUIRE (waitForAsset (p) != nullptr);
+    const auto id = p.addCue ({ 3900, 23900 });
+    REQUIRE (id);
+    p.selectCue (*id);
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    auto* ed = dynamic_cast<SampleXEditor*> (editor.get());
+    REQUIRE (ed != nullptr);
+    editor->setSize (SampleXEditor::baseWidth, SampleXEditor::baseHeight);
+
+    ed->toggleHeritage();
+    REQUIRE (ed->getHeritagePanel().isOpen());
+    ed->getHeritagePanel().chooseModel (core::HeritageModel::h60);
+    CHECK (p.getCues().find (*id)->playback.heritage.model == core::HeritageModel::h60);
+    CHECK (p.getCues().find (*id)->playback.heritage.quantizer == core::HeritageQuantizer::nonlinear);
+
+    // One undo step brings the cue back to clean.
+    CHECK (p.undo());
+    CHECK_FALSE (p.getCues().find (*id)->playback.heritage.isActive());
+    CHECK (p.redo());
+
+    const auto deadline = juce::Time::getMillisecondCounter() + 10'000u;
+    while (p.isHeritageBusy() && juce::Time::getMillisecondCounter() < deadline)
+    {
+        p.pollBackgroundWork();
+        std::this_thread::sleep_for (std::chrono::milliseconds (5));
+    }
+    p.pollBackgroundWork();
+    ed->getHeritagePanel().refresh();
+
+    auto image = editor->createComponentSnapshot (editor->getLocalBounds());
+    CHECK (image.isValid());
+
+    if (auto outPath = juce::SystemStats::getEnvironmentVariable ("SAMPLEX_SNAPSHOT", {}); outPath.isNotEmpty())
+    {
+        juce::File out (outPath.replace (".png", "-heritage.png"));
+        out.deleteFile();
+        juce::FileOutputStream stream (out);
+        juce::PNGImageFormat().writeImageToStream (image, stream);
+    }
+}
+
+TEST_CASE ("global pitch parameters are saved, zoom and drops work", "[plugin][global][gui]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    SampleXProcessor p;
+    juce::WavAudioFormat wav;
+    const auto file = writeTestFile (wav, "zoom.wav", 24);
+    p.loadFile (file);
+    REQUIRE (waitForAsset (p) != nullptr);
+
+    *p.globalPitch = 5.0f;
+    *p.globalFine = -12.0f;
+    juce::MemoryBlock state;
+    p.getStateInformation (state);
+    SampleXProcessor q;
+    q.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    q.pollBackgroundWork();
+    CHECK_THAT (q.globalPitch->get(), Catch::Matchers::WithinAbs (5.0, 1e-4));
+    CHECK_THAT (q.globalFine->get(), Catch::Matchers::WithinAbs (-12.0, 1e-4));
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    auto* ed = dynamic_cast<SampleXEditor*> (editor.get());
+    REQUIRE (ed != nullptr);
+    editor->setSize (SampleXEditor::baseWidth, SampleXEditor::baseHeight);
+
+    // Drops: plain paths and file:// URLs (as some hosts send them); other files are ignored.
+    CHECK (ed->audioFilesIn ({ file.getFullPathName() }).size() == 1);
+    CHECK (ed->audioFilesIn ({ juce::URL (file).toString (false) }).size() == 1);
+    CHECK (ed->audioFilesIn ({ "/nonexistent/file.wav", "hello" }).isEmpty());
+    CHECK (ed->isInterestedInTextDrag (juce::URL (file).toString (false)));
+
+    WaveformView view (p);
+    view.setSize (1000, 300);
+    view.zoomToFit();
+    const auto whole = view.getViewRange();
+    CHECK (whole.length() == testFrames);
+    view.zoomBy (4.0);
+    CHECK (view.getViewRange().length() == testFrames / 4);
+    view.zoomBy (0.25);
+    CHECK (view.getViewRange().length() == testFrames);
+}

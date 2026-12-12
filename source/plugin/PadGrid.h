@@ -19,6 +19,7 @@ class SampleXProcessor;
     - Computer keyboard: every pad has a key (default 1-4 / Q-R / A-F / Z-V, laid out like the
       pads, Z = pad 1). Right-click a pad to assign another key. Keys play the current bank. */
 class PadGrid final : public juce::Component,
+                      public juce::SettableTooltipClient,
                       public juce::DragAndDropTarget
 {
 public:

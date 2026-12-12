@@ -31,6 +31,7 @@ target_sources(SampleX PRIVATE
     CuePanel.cpp
     SmartCutPanel.cpp
     HeritagePrinter.cpp
+    HeritagePanel.cpp
     PadGrid.cpp
     Theme.cpp
     LookAndFeel.cpp)

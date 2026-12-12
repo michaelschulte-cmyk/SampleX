@@ -15,7 +15,7 @@ namespace ids
         sustain ("sustain"), release ("release"), edgeFade ("edgeFade"), loopXfade ("loopCrossfade"),
         velSens ("velocitySensitivity"), loopStart ("loopStart"), loopEnd ("loopEnd"), choke ("choke"),
         note ("note"), channel ("channel"), keyMode ("keyMode"), chromaticCue ("chromaticCue"),
-        layerOnCollision ("layerOnCollision"), outputDb ("outputDb"),
+        layerOnCollision ("layerOnCollision"), outputDb ("outputDb"), globalPitch ("globalPitch"), globalFine ("globalFine"),
         timeMode ("timeMode"), stretch ("stretch"), syncBeats ("syncBeats"),
         heritage ("Heritage"), hModel ("model"), hRate ("rate"), hBits ("bits"), hQuant ("quantizer"),
         hInput ("inputFilter"), hDac ("dac"), hFilter ("filterHz"), hReso ("resonance"), hDrive ("driveDb"),
@@ -157,6 +157,8 @@ juce::ValueTree toValueTree (const ProjectState& state)
     root.setProperty (ids::chromaticCue, static_cast<juce::int64> (state.chromaticCue.value), nullptr);
     root.setProperty (ids::layerOnCollision, state.layerOnCollision, nullptr);
     root.setProperty (ids::outputDb, state.outputDb, nullptr);
+    root.setProperty (ids::globalPitch, state.globalPitch, nullptr);
+    root.setProperty (ids::globalFine, state.globalFine, nullptr);
 
     juce::ValueTree sources (ids::sources);
 
@@ -276,6 +278,9 @@ std::optional<ProjectState> fromValueTree (const juce::ValueTree& root)
         state.layerOnCollision = static_cast<bool> (root.getProperty (ids::layerOnCollision, false));
         const auto db = readFloat (root, ids::outputDb, 0.0f);
         state.outputDb = std::isfinite (db) ? juce::jlimit (-48.0f, 6.0f, db) : 0.0f;
+        const auto gp = readFloat (root, ids::globalPitch, 0.0f), gf = readFloat (root, ids::globalFine, 0.0f);
+        state.globalPitch = std::isfinite (gp) ? juce::jlimit (-24.0f, 24.0f, gp) : 0.0f;
+        state.globalFine = std::isfinite (gf) ? juce::jlimit (-100.0f, 100.0f, gf) : 0.0f;
 
         if (const core::CueId chromatic { readId (root, ids::chromaticCue) }; state.cues.find (chromatic) != nullptr)
             state.chromaticCue = chromatic;

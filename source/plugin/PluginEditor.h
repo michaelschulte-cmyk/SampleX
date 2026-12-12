@@ -5,6 +5,7 @@
 #include "CuePanel.h"
 #include "LookAndFeel.h"
 #include "PadGrid.h"
+#include "HeritagePanel.h"
 #include "SmartCutPanel.h"
 #include "Theme.h"
 #include "WaveformView.h"
@@ -28,6 +29,8 @@ class SampleXProcessor;
     Cmd/Ctrl+Z = undo, Shift+Cmd/Ctrl+Z or Cmd/Ctrl+Y = redo. */
 class SampleXEditor final : public juce::AudioProcessorEditor,
                             public juce::DragAndDropContainer,
+                            public juce::FileDragAndDropTarget,
+                            public juce::TextDragAndDropTarget,
                             private juce::Timer
 {
 public:
@@ -42,11 +45,21 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
 
+    // Audio files dropped anywhere in the window (Finder, or a DAW that drags files/paths).
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+    bool isInterestedInTextDrag (const juce::String&) override;
+    void textDropped (const juce::String&, int x, int y) override;
+    /** Audio files named by a drag: plain paths or file:// URLs, one per line. */
+    [[nodiscard]] juce::Array<juce::File> audioFilesIn (const juce::StringArray&) const;
+
     void setEdition (theme::Edition);
     void setUiScale (float scale);
     /** Opens or closes the SmartCut panel (toolbar button). */
     void toggleSmartCut();
     [[nodiscard]] SmartCutPanel& getSmartCutPanel() noexcept { return smartCutPanel; }
+    void toggleHeritage();
+    [[nodiscard]] HeritagePanel& getHeritagePanel() noexcept { return heritagePanel; }
 
 private:
     struct Content final : public juce::Component
@@ -76,16 +89,21 @@ private:
     WaveformView waveform;
     CuePanel cuePanel;
     SmartCutPanel smartCutPanel;
+    HeritagePanel heritagePanel;
     PadGrid pads;
 
     juce::TextButton loadButton { "Load" }, prevSourceButton { "<" }, nextSourceButton { ">" },
         relinkButton { "Relink..." }, addCueButton { "Add Cue" }, deleteButton { "Delete" }, lockButton { "Lock" },
-        undoButton { "Undo" }, redoButton { "Redo" }, chopButton { "Live Chop" }, smartCutButton { "SmartCut" },
+        undoButton { "Undo" }, redoButton { "Redo" }, chopButton { "Live Chop" }, smartCutButton { "SmartCut" }, heritageToolButton { "Heritage" },
         heritageButton { "Heritage" }, midnightButton { "Midnight" };
     juce::TextButton bankButtons[4];
     juce::ComboBox sourceBox, keyModeBox, scaleBox;
     juce::ToggleButton layerButton { "Layer same note" };
     juce::Slider outputKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
+    juce::Slider globalPitchKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow },
+                 globalFineKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
+    std::unique_ptr<juce::SliderParameterAttachment> pitchAttachment, fineAttachment;
+    juce::Rectangle<int> globalArea;
     std::unique_ptr<juce::SliderParameterAttachment> outputAttachment;
     std::unique_ptr<juce::FileChooser> chooser;
 

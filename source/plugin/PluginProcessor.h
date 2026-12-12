@@ -157,6 +157,8 @@ public:
     [[nodiscard]] juce::int64 getSampleMemoryBytes() const;
 
     juce::AudioParameterFloat* outputGain = nullptr; // dB, automatable
+    juce::AudioParameterFloat* globalPitch = nullptr; // semitones, whole instrument, automatable
+    juce::AudioParameterFloat* globalFine = nullptr;  // cents, automatable
 
     void setKeyMode (core::KeyMode mode);
     [[nodiscard]] core::KeyMode getKeyMode() const noexcept { return keyMode; }
@@ -242,7 +244,8 @@ private:
     HeritagePrinter heritagePrinter;
     juce::SmoothedValue<float> gainSmoother { 1.0f };
     double currentSampleRate = 48000.0;
-    float lastSavedOutputDb = 0.0f;
+    float lastSavedOutputDb = 0.0f, lastSavedPitch = 0.0f, lastSavedFine = 0.0f;
+    [[nodiscard]] bool parametersChangedSinceSave() const noexcept;
 
     std::mutex stateMutex;                         // guards the two members below; never used by the audio thread
     juce::MemoryBlock stateCache;                  // latest serialised state, readable from any thread

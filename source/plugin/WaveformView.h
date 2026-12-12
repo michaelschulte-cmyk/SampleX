@@ -50,6 +50,13 @@ public:
     [[nodiscard]] std::optional<core::SourceRange> getSelection() const noexcept { return selection; }
     void clearSelection() { selection.reset(); repaint(); }
 
+    // Zoom (also on the buttons at the top right of the waveform) ---------------------
+    void zoomBy (double factor);            // > 1 zooms in, around the view centre
+    void zoomToFit();
+    void zoomToSelection();                 // the selection, else the selected cue
+    [[nodiscard]] core::SourceRange getViewRange() const noexcept { return { viewStart, viewStart + viewLength }; }
+    void mouseMagnify (const juce::MouseEvent&, float scaleFactor) override;
+
     /** SmartCut preview: dashed cut lines and the analysed range. Empty clears it. */
     void setCutPreview (std::vector<core::SamplePosition> cuts, std::optional<core::SourceRange> range);
 
@@ -76,7 +83,11 @@ private:
     [[nodiscard]] float positionToX (double pos) const;
     [[nodiscard]] core::SamplePosition sourceLength() const;
 
+    void zoomAround (core::SamplePosition anchor, double factor);
+    void updateZoomButtons();
+
     SampleXProcessor& processor;
+    juce::TextButton zoomOutButton { "-" }, zoomInButton { "+" }, zoomFitButton { "Fit" }, zoomSelButton { "Sel" };
     juce::Rectangle<int> laneArea, mainArea, overviewArea;
 
     core::SamplePosition viewStart = 0;

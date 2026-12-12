@@ -1,4 +1,5 @@
 #include "WaveformView.h"
+#include "LookAndFeel.h"
 #include "PluginProcessor.h"
 #include "Theme.h"
 
@@ -7,7 +8,79 @@ namespace samplex
 
 WaveformView::WaveformView (SampleXProcessor& p) : processor (p)
 {
+    zoomOutButton.setTooltip ("Zoom out (mouse wheel or pinch also zoom)");
+    zoomInButton.setTooltip ("Zoom in (mouse wheel or pinch also zoom; Shift + wheel scrolls)");
+    zoomFitButton.setTooltip ("Whole file (double-click the waveform)");
+    zoomSelButton.setTooltip ("Zoom to the selection or the selected cue");
+    zoomOutButton.onClick = [this] { zoomBy (0.5); };
+    zoomInButton.onClick = [this] { zoomBy (2.0); };
+    zoomFitButton.onClick = [this] { zoomToFit(); };
+    zoomSelButton.onClick = [this] { zoomToSelection(); };
+
+    for (auto* b : { &zoomOutButton, &zoomInButton, &zoomFitButton, &zoomSelButton })
+    {
+        b->setWantsKeyboardFocus (false);
+        SampleXLookAndFeel::setDarkKey (*b);
+        addAndMakeVisible (*b);
+    }
+
     startTimerHz (30);
+}
+
+void WaveformView::zoomAround (core::SamplePosition anchor, double factor)
+{
+    if (sourceLength() <= 0 || factor <= 0.0)
+        return;
+
+    clampView();
+    const double anchorFrac = static_cast<double> (anchor - viewStart) / static_cast<double> (juce::jmax<core::SamplePosition> (1, viewLength));
+    viewLength = juce::jmax<core::SamplePosition> (1, static_cast<core::SamplePosition> (static_cast<double> (viewLength) / factor));
+    viewStart = anchor - static_cast<core::SamplePosition> (anchorFrac * static_cast<double> (viewLength));
+    clampView();
+    repaint();
+}
+
+void WaveformView::zoomBy (double factor)
+{
+    clampView();
+    zoomAround (viewStart + viewLength / 2, factor);
+}
+
+void WaveformView::zoomToFit()
+{
+    viewStart = 0;
+    viewLength = 0;
+    clampView();
+    repaint();
+}
+
+void WaveformView::zoomToSelection()
+{
+    std::optional<core::SourceRange> r = selection;
+
+    if (! r)
+        if (const auto* c = processor.getCues().find (processor.getSelectedCue()); c != nullptr && c->source == processor.getActiveSourceId())
+            r = c->range;
+
+    if (! r || r->isEmpty())
+        return;
+
+    const auto margin = juce::jmax<core::SamplePosition> (16, r->length() / 20);
+    viewStart = r->start - margin;
+    viewLength = r->length() + 2 * margin;
+    clampView();
+    repaint();
+}
+
+void WaveformView::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
+{
+    if (mainArea.contains (e.getPosition()) || laneArea.contains (e.getPosition()))
+        zoomAround (xToPosition (static_cast<float> (e.x)), static_cast<double> (scaleFactor));
+}
+
+void WaveformView::updateZoomButtons()
+{
+    zoomSelButton.setEnabled (selection.has_value() || processor.getCues().find (processor.getSelectedCue()) != nullptr);
 }
 
 void WaveformView::resized()
@@ -18,6 +91,14 @@ void WaveformView::resized()
     laneArea = b.removeFromTop (laneHeight * maxLanes);
     b.removeFromTop (4);
     mainArea = b;
+
+    // Zoom buttons at the top right, over the lanes.
+    auto z = laneArea.withTrimmedRight (4).removeFromRight (4 * 38 + 3 * 3).withSizeKeepingCentre (4 * 38 + 3 * 3, 24).withY (laneArea.getY() + 2);
+    for (auto* btn : { &zoomFitButton, &zoomSelButton, &zoomOutButton, &zoomInButton })
+    {
+        btn->setBounds (z.removeFromLeft (38));
+        z.removeFromLeft (3);
+    }
 }
 
 std::vector<int> WaveformView::assignLanes (const std::vector<const core::Cue*>& sorted)
@@ -51,6 +132,7 @@ std::vector<int> WaveformView::assignLanes (const std::vector<const core::Cue*>&
 
 void WaveformView::timerCallback()
 {
+    updateZoomButtons();
     const auto rev = processor.getRevision();
     bool playing = false;
 
@@ -683,10 +765,7 @@ void WaveformView::startDragToPad (const juce::String& description, const juce::
 
 void WaveformView::mouseDoubleClick (const juce::MouseEvent&)
 {
-    viewStart = 0;
-    viewLength = 0;
-    clampView();
-    repaint();
+    zoomToFit();
 }
 
 bool WaveformView::isInterestedInFileDrag (const juce::StringArray& files)

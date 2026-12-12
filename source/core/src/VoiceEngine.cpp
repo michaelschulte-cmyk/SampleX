@@ -256,7 +256,7 @@ void VoiceEngine::startVoice (const InstrumentSnapshot& snap, const PlayableCue&
 
     const double semis = static_cast<double> (pb.pitchSemitones) + static_cast<double> (extraSemitones)
                        + static_cast<double> (pb.fineCents) / 100.0;
-    v->increment = asset->sampleRate() / outputRate * std::pow (2.0, std::clamp (semis, -72.0, 72.0) / 12.0);
+    v->increment = asset->sampleRate() / outputRate * std::pow (2.0, std::clamp (semis, -72.0, 72.0) / 12.0) * globalRatio;
     v->direction = pb.reverse ? -1 : 1;
     v->position = pb.reverse ? static_cast<double> (cue.range.end - 1) : static_cast<double> (cue.range.start);
 
@@ -354,7 +354,8 @@ bool VoiceEngine::startElastic (Voice& v, const AudioAsset& asset, double timeFa
     v.inputEnded = false;
 
     // Content keeps its frequency in cycles per sample, so compensate the sample-rate change.
-    slot.stretch.setTransposeFactor (static_cast<float> (std::pow (2.0, semitones / 12.0) * asset.sampleRate() / outputRate));
+    v.elasticTranspose = std::pow (2.0, semitones / 12.0) * asset.sampleRate() / outputRate;
+    slot.stretch.setTransposeFactor (static_cast<float> (v.elasticTranspose * globalRatio));
 
     // Zero-latency start: pre-roll so that the first output sample is the cue start.
     const int seekLength = std::min (static_cast<int> (pool.seekL.size()),
@@ -787,6 +788,29 @@ void VoiceEngine::renderVoice (Voice& v, const AudioAsset& asset, float* const* 
 
 void VoiceEngine::render (const InstrumentSnapshot* snap, float* const* output, int numOut, int numSamples) noexcept
 {
+    // Global pitch change: rescale every sounding voice (block rate).
+    if (std::abs (targetGlobalRatio - globalRatio) > 1e-12)
+    {
+        const double factor = targetGlobalRatio / globalRatio;
+
+        for (auto& v : voices)
+        {
+            if (v.stage == Stage::idle)
+                continue;
+
+            if (v.elastic >= 0)
+                elasticPool->slots[static_cast<size_t> (v.elastic)].stretch.setTransposeFactor (static_cast<float> (v.elasticTranspose * targetGlobalRatio));
+            else
+            {
+                v.increment *= factor;
+                if (v.dac == HeritageDac::variableClock)
+                    v.tickStep *= factor;
+            }
+        }
+
+        globalRatio = targetGlobalRatio;
+    }
+
     for (size_t i = 0; i < voices.size(); ++i)
     {
         auto& v = voices[i];

@@ -13,6 +13,14 @@ SampleXProcessor::SampleXProcessor()
                                                 juce::NormalisableRange<float> (-48.0f, 6.0f, 0.1f, 2.0f), 0.0f,
                                                 juce::AudioParameterFloatAttributes().withLabel ("dB"));
     addParameter (outputGain);
+    globalPitch = new juce::AudioParameterFloat (juce::ParameterID { "globalPitch", 1 }, "Global Pitch",
+                                                 juce::NormalisableRange<float> (-24.0f, 24.0f, 0.01f), 0.0f,
+                                                 juce::AudioParameterFloatAttributes().withLabel ("st"));
+    addParameter (globalPitch);
+    globalFine = new juce::AudioParameterFloat (juce::ParameterID { "globalFine", 1 }, "Global Fine",
+                                                juce::NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f,
+                                                juce::AudioParameterFloatAttributes().withLabel ("ct"));
+    addParameter (globalFine);
 
     rebuildInstrument();
     refreshStateCache();
@@ -60,6 +68,8 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             voices.setTempo (bpm);
             hostTempo.store (bpm, std::memory_order_relaxed);
         }
+
+    voices.setGlobalPitch (static_cast<double> (globalPitch->get()) + static_cast<double> (globalFine->get()) / 100.0);
 
     // Note-ons go through learn and live chop first: while armed, notes are captured, not played.
     auto handleNoteOn = [this, snapshot] (int channel, int note, float velocity)
@@ -830,10 +840,16 @@ void SampleXProcessor::pollBackgroundWork()
 
     handleNoteEvents();
 
-    if (std::abs (outputGain->get() - lastSavedOutputDb) > 1e-4f)
-        refreshStateCache(); // automation or host change of the output parameter
+    if (parametersChangedSinceSave())
+        refreshStateCache(); // automation or host change of a parameter
 
     instrument.collectGarbage();
+}
+
+bool SampleXProcessor::parametersChangedSinceSave() const noexcept
+{
+    return std::abs (outputGain->get() - lastSavedOutputDb) > 1e-4f || std::abs (globalPitch->get() - lastSavedPitch) > 1e-4f
+        || std::abs (globalFine->get() - lastSavedFine) > 1e-4f;
 }
 
 void SampleXProcessor::refreshStateCache()
@@ -846,7 +862,11 @@ void SampleXProcessor::refreshStateCache()
     state.chromaticCue = chromaticCue;
     state.layerOnCollision = layerOnCollision;
     state.outputDb = outputGain->get();
+    state.globalPitch = globalPitch->get();
+    state.globalFine = globalFine->get();
     lastSavedOutputDb = state.outputDb;
+    lastSavedPitch = state.globalPitch;
+    lastSavedFine = state.globalFine;
     auto block = StateSerializer::toBinary (state);
     std::scoped_lock lock (stateMutex);
     stateCache = std::move (block);
@@ -864,6 +884,8 @@ void SampleXProcessor::applyState (const ProjectState& state)
     chromaticCue = state.chromaticCue;
     layerOnCollision = state.layerOnCollision;
     *outputGain = state.outputDb;
+    *globalPitch = state.globalPitch;
+    *globalFine = state.globalFine;
     armLearn ({});
 
     if (chopping)
@@ -881,7 +903,7 @@ void SampleXProcessor::applyState (const ProjectState& state)
 
 void SampleXProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    if (juce::MessageManager::existsAndIsCurrentThread() && std::abs (outputGain->get() - lastSavedOutputDb) > 1e-4f)
+    if (juce::MessageManager::existsAndIsCurrentThread() && parametersChangedSinceSave())
         refreshStateCache();
 
     std::scoped_lock lock (stateMutex);

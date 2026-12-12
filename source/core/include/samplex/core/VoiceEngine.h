@@ -4,7 +4,9 @@
 #include "samplex/core/Cue.h"
 #include "samplex/core/Heritage.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -108,6 +110,11 @@ public:
     /** Host tempo for sync mode, in BPM; 0 = unknown (sync cues then use their stretch value). */
     void setTempo (double bpm) noexcept { tempo = bpm > 0.0 ? bpm : 0.0; }
 
+    /** Global pitch for everything that plays (semitones, -48..+48), applied from the next
+        render to sounding voices too. Tape cues change speed (pitch and length together, so all
+        pads stay equally fast); elastic and sync cues change pitch only. */
+    void setGlobalPitch (double semitones) noexcept { targetGlobalRatio = std::pow (2.0, std::clamp (semitones, -48.0, 48.0) / 12.0); }
+
     /** Output latency of elastic voices is compensated at the start (zero-latency start);
         this is the extra decay after a non-looping elastic cue ends, in output samples. */
     [[nodiscard]] int elasticTailSamples() const noexcept;
@@ -167,6 +174,7 @@ private:
         int elastic = -1;             // stretcher index, -1 = tape playback
         double inputRate = 1.0;       // source frames per output sample
         double inputAccumulator = 0.0;
+        double elasticTranspose = 1.0; // transpose factor without the global pitch
         double sourceRate = 48000.0;
         int tailRemaining = -1;       // output samples left after the input ended, -1 = running
         bool inputEnded = false;
@@ -198,6 +206,7 @@ private:
     struct ElasticPool;
     std::unique_ptr<ElasticPool> elasticPool;
     double tempo = 0.0;
+    double globalRatio = 1.0, targetGlobalRatio = 1.0;
 
     std::array<Voice, numSlots> voices {};
     std::array<bool, 17> pedalDown {};

@@ -238,3 +238,55 @@ TEST_CASE ("elastic voice CPU cost (container measurement, informational)", "[el
           "(" << (seconds / audioSeconds * 100.0 / 8.0) << " % per voice)");
     CHECK (seconds > 0.0);
 }
+
+TEST_CASE ("global pitch: tape cues change speed, elastic cues keep their length", "[elastic][global]")
+{
+    constexpr double rate = 48'000.0;
+    auto asset = makeSine (1000.0, rate, 1.0);
+
+    // Tape: +12 st globally = an octave up and half as long.
+    {
+        VoiceEngine e;
+        e.prepare (rate);
+        e.setGlobalPitch (12.0);
+        CuePlayback pb;
+        pb.mode = PlayMode::oneShot;
+        auto s = snapshotFor (asset, pb, { 0, 48'000 });
+        e.noteOn (&s, 1, 60, 1.0f);
+        const auto out = renderAll (e, s, rate, 3.0);
+        CHECK_THAT (frequency (out, 2400, 12000, rate), WithinRel (2000.0, 0.01));
+        CHECK_THAT (static_cast<double> (lastAudible (out)), WithinAbs (24'000.0, 300.0));
+    }
+
+    // Changing it while a voice sounds takes effect at once (block rate).
+    {
+        VoiceEngine e;
+        e.prepare (rate);
+        CuePlayback pb;
+        pb.mode = PlayMode::oneShot;
+        auto s = snapshotFor (asset, pb, { 0, 48'000 });
+        e.noteOn (&s, 1, 60, 1.0f);
+        std::vector<float> l (4800), r (4800);
+        float* p[2] { l.data(), r.data() };
+        e.render (&s, p, 2, 4800);
+        e.setGlobalPitch (-12.0);
+        std::fill (l.begin(), l.end(), 0.0f);
+        e.render (&s, p, 2, 4800);
+        CHECK_THAT (frequency (l, 0, 4800, rate), WithinRel (500.0, 0.01));
+    }
+
+    // Elastic: +7 st globally changes pitch, not length.
+    {
+        VoiceEngine e;
+        e.prepare (rate);
+        e.setGlobalPitch (7.0);
+        CuePlayback pb;
+        pb.mode = PlayMode::oneShot;
+        pb.timeMode = TimeMode::elastic;
+        auto s = snapshotFor (asset, pb, { 0, 48'000 });
+        e.noteOn (&s, 1, 60, 1.0f);
+        const auto out = renderAll (e, s, rate, 3.0);
+        CHECK_THAT (frequency (out, 9600, 38400, rate), WithinRel (1000.0 * std::pow (2.0, 7.0 / 12.0), 0.01));
+        CHECK_THAT (static_cast<double> (lastAudible (out)), WithinAbs (48'000.0, 2400.0));
+    }
+}

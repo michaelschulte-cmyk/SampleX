@@ -28,7 +28,7 @@ namespace
 }
 
 SampleXEditor::SampleXEditor (SampleXProcessor& p)
-    : AudioProcessorEditor (p), processor (p), waveform (p), cuePanel (p), smartCutPanel (p, waveform), pads (p)
+    : AudioProcessorEditor (p), processor (p), waveform (p), cuePanel (p), smartCutPanel (p, waveform), heritagePanel (p), pads (p)
 {
     theme::apply (preferences().getIntValue ("edition", 0) == 1 ? theme::Edition::midnight : theme::Edition::heritage);
     lookAndFeel.refreshColours();
@@ -39,17 +39,18 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
     content.addAndMakeVisible (waveform);
     content.addAndMakeVisible (cuePanel);
     content.addChildComponent (smartCutPanel);
+    content.addChildComponent (heritagePanel);
     content.addAndMakeVisible (pads);
 
     for (auto* b : { &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton, &deleteButton,
-                     &lockButton, &undoButton, &redoButton, &chopButton, &smartCutButton, &heritageButton, &midnightButton })
+                     &lockButton, &undoButton, &redoButton, &chopButton, &smartCutButton, &heritageToolButton, &heritageButton, &midnightButton })
     {
         b->setWantsKeyboardFocus (false);
         content.addAndMakeVisible (*b);
     }
 
     for (auto* b : { &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton, &deleteButton,
-                     &lockButton, &undoButton, &redoButton, &chopButton, &smartCutButton })
+                     &lockButton, &undoButton, &redoButton, &chopButton, &smartCutButton, &heritageToolButton })
         darkKey (*b);
 
     loadButton.onClick = [this] { openFileChooser (false); };
@@ -93,6 +94,14 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
     {
         cuePanel.setVisible (true);
         smartCutButton.setToggleState (false, juce::dontSendNotification);
+    };
+
+    heritageToolButton.setTooltip ("Vintage machine character for the selected cue (inspired by classic samplers).");
+    heritageToolButton.onClick = [this] { toggleHeritage(); };
+    heritagePanel.onClosed = [this]
+    {
+        cuePanel.setVisible (! smartCutPanel.isOpen());
+        heritageToolButton.setToggleState (false, juce::dontSendNotification);
     };
 
     heritageButton.setTooltip ("Heritage edition (ivory)");
@@ -159,6 +168,26 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
     outputAttachment = std::make_unique<juce::SliderParameterAttachment> (*processor.outputGain, outputKnob);
     outputKnob.setTextValueSuffix (" dB");
     content.addAndMakeVisible (outputKnob);
+
+    // Global pitch: the whole instrument, so all pads stay equally fast.
+    for (auto* k : { &globalPitchKnob, &globalFineKnob })
+    {
+        k->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 74, 16);
+        k->setColour (juce::Slider::textBoxTextColourId, theme::textGraphite);
+        k->setWantsKeyboardFocus (false);
+        content.addAndMakeVisible (*k);
+    }
+    pitchAttachment = std::make_unique<juce::SliderParameterAttachment> (*processor.globalPitch, globalPitchKnob);
+    fineAttachment = std::make_unique<juce::SliderParameterAttachment> (*processor.globalFine, globalFineKnob);
+    globalPitchKnob.setTextValueSuffix (" st");
+    globalFineKnob.setTextValueSuffix (" ct");
+    globalPitchKnob.setDoubleClickReturnValue (true, 0.0);
+    globalFineKnob.setDoubleClickReturnValue (true, 0.0);
+    globalPitchKnob.setTooltip ("Global pitch for all pads and cues (automatable). Tape cues change speed together, "
+                                "elastic and sync cues change pitch only. Double-click: 0.");
+    globalFineKnob.setTooltip ("Global fine tune in cents (automatable). Double-click: 0.");
+    pads.setTooltip ("Pad 1 = note 36 (bank A). Computer keys play the pads; right-click a pad to change its key. "
+                     "Drag a selection or cue onto a pad to map it.");
 
     setWantsKeyboardFocus (true);
     lastInfo = describeSource();
@@ -279,6 +308,8 @@ void SampleXEditor::layoutContent()
         chopButton.setBounds (t.removeFromLeft (110));
         t.removeFromLeft (6);
         smartCutButton.setBounds (t.removeFromLeft (100));
+        t.removeFromLeft (6);
+        heritageToolButton.setBounds (t.removeFromLeft (100));
 
         relinkButton.setBounds (t.removeFromRight (96));
         t.removeFromRight (12);
@@ -294,6 +325,7 @@ void SampleXEditor::layoutContent()
         waveform.setBounds (w);
         cuePanel.setBounds (stripArea);
         smartCutPanel.setBounds (stripArea);
+        heritagePanel.setBounds (stripArea);
     }
 
     // Performance zone: banks | pads | output.
@@ -312,6 +344,13 @@ void SampleXEditor::layoutContent()
         const int w = row.getWidth() / 4;
         for (auto& button : bankButtons)
             button.setBounds (row.removeFromLeft (w).reduced (3, 0));
+
+        b.removeFromTop (12);
+        globalArea = b;
+        b.removeFromTop (22);
+        const int kw = b.getWidth() / 2;
+        globalPitchKnob.setBounds (b.removeFromLeft (kw).withSizeKeepingCentre (86, juce::jmin (b.getHeight(), 116)));
+        globalFineKnob.setBounds (b.withSizeKeepingCentre (86, juce::jmin (b.getHeight(), 116)));
 
         auto o = outputArea;
         meterArea = o.removeFromRight (54).reduced (8, 22);
@@ -449,15 +488,14 @@ void SampleXEditor::paintContent (juce::Graphics& g)
     g.drawHorizontalLine (bankTitle.getCentreY(), static_cast<float> (bankTitle.getX()), static_cast<float> (bankTitle.getCentreX() - 30));
     g.drawHorizontalLine (bankTitle.getCentreY(), static_cast<float> (bankTitle.getCentreX() + 30), static_cast<float> (bankTitle.getRight()));
 
-    // Key-map hint under the bank buttons.
-    auto hint = bankArea.withTrimmedTop (72);
-    g.setColour (theme::textMuted);
-    g.setFont (theme::label (13.0f, false));
-    g.drawFittedText ("Pad 1 = note " + juce::String (36 + pads.getBank() * 16) + "\n"
-                      "Computer keys play the pads.\n"
-                      "Right-click a pad to change its key.\n"
-                      "Drag a selection or cue onto a pad to map it.",
-                      hint.reduced (4, 0), juce::Justification::topLeft, 5);
+    // Global pitch section under the bank buttons.
+    {
+        auto title = globalArea.withHeight (20);
+        g.setColour (theme::textGraphite);
+        g.setFont (theme::label (14.0f));
+        g.drawText ("GLOBAL PITCH", title.removeFromLeft (title.getWidth() / 2), juce::Justification::centred);
+        g.drawText ("FINE", title, juce::Justification::centred);
+    }
 
     // Output.
     g.setColour (theme::textGraphite);
@@ -489,6 +527,12 @@ bool SampleXEditor::keyPressed (const juce::KeyPress& key)
     // Pads on the computer keyboard (and key assignment) come first, after Cmd shortcuts.
     if (pads.handleKeyPress (key))
         return true;
+
+    if (key == juce::KeyPress::escapeKey && heritagePanel.isOpen())
+    {
+        heritagePanel.close();
+        return true;
+    }
 
     if (key == juce::KeyPress::escapeKey && smartCutPanel.isOpen())
     {
@@ -578,9 +622,65 @@ void SampleXEditor::toggleSmartCut()
         return;
     }
 
+    heritagePanel.close();
     cuePanel.setVisible (false);
     smartCutButton.setToggleState (true, juce::dontSendNotification);
     smartCutPanel.open();
+}
+
+juce::Array<juce::File> SampleXEditor::audioFilesIn (const juce::StringArray& items) const
+{
+    juce::Array<juce::File> files;
+
+    for (auto item : items)
+    {
+        item = item.trim();
+        if (item.isEmpty())
+            continue;
+
+        juce::File f;
+        if (item.startsWithIgnoreCase ("file:"))
+            f = juce::URL (item).getLocalFile();
+        else if (juce::File::isAbsolutePath (item))
+            f = juce::File (item);
+
+        if (f.existsAsFile() && processor.getLoader().isSupportedFile (f))
+            files.add (f);
+    }
+
+    return files;
+}
+
+bool SampleXEditor::isInterestedInFileDrag (const juce::StringArray& files) { return ! audioFilesIn (files).isEmpty(); }
+
+void SampleXEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    for (const auto& f : audioFilesIn (files))
+        processor.loadFile (f);
+}
+
+bool SampleXEditor::isInterestedInTextDrag (const juce::String& text)
+{
+    return ! audioFilesIn (juce::StringArray::fromLines (text)).isEmpty();
+}
+
+void SampleXEditor::textDropped (const juce::String& text, int x, int y)
+{
+    filesDropped (juce::StringArray::fromLines (text), x, y);
+}
+
+void SampleXEditor::toggleHeritage()
+{
+    if (heritagePanel.isOpen())
+    {
+        heritagePanel.close();
+        return;
+    }
+
+    smartCutPanel.close();
+    cuePanel.setVisible (false);
+    heritageToolButton.setToggleState (true, juce::dontSendNotification);
+    heritagePanel.open();
 }
 
 void SampleXEditor::addCueFromSelection()
@@ -623,6 +723,7 @@ void SampleXEditor::refreshControls()
 {
     lastRevision = processor.getRevision();
     cuePanel.refresh();
+    heritagePanel.refresh();
     pads.refresh();
     keyModeBox.setSelectedId (static_cast<int> (processor.getKeyMode()) + 1, juce::dontSendNotification);
     layerButton.setToggleState (processor.getLayerOnCollision(), juce::dontSendNotification);
