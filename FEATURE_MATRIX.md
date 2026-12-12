@@ -19,12 +19,13 @@ Geplant → In Entwicklung → Implementiert → Gebaut → Automatisch getestet
 | CueX | Unabhängige überlappende Cues, stabile IDs | 4 | Automatisch getestet | tests/core/CueTests.cpp, tests/plugin Recall |
 | CueX | Undo/Redo, Lock (Gruppen, Batch offen) | 4 | Automatisch getestet (Undo, Lock) | tests/core/UndoHistoryTests.cpp, tests/plugin |
 | CueX | 128+ Cue-Slots | 4 | Automatisch getestet | Limit 4096, Test |
-| MIDI | Hold & Press Mapping (A) | 6 | Geplant | – |
-| MIDI | Pad halten + Klick (B) | 6 | Geplant | – |
-| MIDI | Region auf Pad ziehen (C) | 6 | Geplant | – |
-| MIDI | Live Chop (D) | 6 | Geplant | – |
-| MIDI | Slice/Chromatic/Hybrid/Layer | 6 | Geplant | – |
-| MIDI | MIDI Learn, Banken, Velocity-Kurven | 6 | Geplant | – |
+| MIDI | Hold & Press Mapping (A): Cue halten + Taste | 6 | Automatisch getestet (Learn-Pfad) | tests/plugin [mapping]; Mausgeste selbst nicht automatisiert |
+| MIDI | Pad halten + Klick auf Cue (B), Learn-Knopf | 6 | Automatisch getestet (gehaltene Taste, Learn) | tests/plugin [mapping] |
+| MIDI | Region auf Pad ziehen (C) | 6 | Automatisch getestet (Prozessor-Pfad) | tests/plugin [mapping]; Drag-Geste nicht automatisiert |
+| MIDI | Live Chop (D), sample-genau | 6 | Automatisch getestet | tests/plugin: Schnitte bei 612/1024/1324 |
+| MIDI | Slice/Chromatic/Hybrid/Layer | 6 | Automatisch getestet | tests/core [keys], tests/plugin [mapping] |
+| MIDI | Pad-Bänke A–D | 6 | Gebaut | Snapshot geprüft |
+| MIDI | CC-Learn, Velocity-Kurven | 6 | Offen | – |
 | Voice | Sample-genaues Triggern | 5 | Automatisch getestet | tests/plugin + tests/core: Blockgrößen-Invarianz |
 | Voice | Gate/One-Shot/Toggle/Loop/Ping-Pong/Reverse/Mono-Retrigger | 5 | Automatisch getestet | tests/core/VoiceEngineTests.cpp |
 | Voice | Legato | 5 | Verschoben | – |

@@ -16,7 +16,9 @@ class SampleXProcessor;
 
     Interaction:
     - Drag in the waveform: select a range (becomes a cue with "Add Cue" / C / Enter).
-    - Click a cue bar in the lanes above the waveform: select the cue.
+    - Click a cue bar in the lanes above the waveform: select the cue. Holding the mouse on a
+      cue bar and pressing a MIDI key maps that key to the cue (Method A).
+    - Drag a cue bar, or drag from inside the current selection, onto a pad (Method C).
     - Mouse wheel: zoom around the mouse. Shift + wheel / horizontal wheel / Shift + drag: scroll.
     - Overview strip: click or drag to jump. Double-click: whole file.
     - Accepts audio files by drag and drop (adds a new source, existing cues stay). */
@@ -49,7 +51,9 @@ public:
     static std::vector<int> assignLanes (const std::vector<const core::Cue*>& cuesSortedByStart);
 
 private:
-    enum class DragMode { none, select, scroll, overview };
+    enum class DragMode { none, select, scroll, overview, cueBar, moveSelection };
+
+    void startDragToPad (const juce::String& description, const juce::String& label);
 
     void timerCallback() override;
     void layoutLanes();
@@ -70,6 +74,8 @@ private:
     core::SamplePosition dragAnchor = 0;
     DragMode dragMode = DragMode::none;
     std::optional<core::SourceRange> selection;
+    core::CueId pressedCue;
+    bool learnByHold = false;
 
     std::uint64_t lastRevision = ~0ull;
     std::uint64_t lastSource = 0;

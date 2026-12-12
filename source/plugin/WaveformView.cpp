@@ -386,6 +386,23 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
             if (bar.bounds.contains (e.position))
             {
                 processor.selectCue (bar.id);
+                pressedCue = bar.id;
+                dragMode = DragMode::cueBar;
+
+                // Method B: a key held on the controller + click on the cue maps that key.
+                if (const auto note = processor.getHeldNote(); note >= 0)
+                {
+                    processor.assignNote (bar.id, note);
+                    return;
+                }
+
+                // Method A: while the mouse is held, the next note pressed maps to this cue.
+                if (! processor.getCues().find (bar.id)->locked)
+                {
+                    processor.armLearn (bar.id);
+                    learnByHold = true;
+                }
+
                 return;
             }
 
@@ -395,9 +412,15 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
 
     if (mainArea.contains (e.getPosition()))
     {
+        const auto pos = xToPosition (static_cast<float> (e.x));
+
         if (e.mods.isShiftDown() || e.mods.isMiddleButtonDown())
         {
             dragMode = DragMode::scroll;
+        }
+        else if (selection && pos >= selection->start && pos < selection->end && ! e.mods.isAltDown())
+        {
+            dragMode = DragMode::moveSelection; // drag it onto a pad; Alt-drag starts a new selection
         }
         else
         {
@@ -436,6 +459,24 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
             selection = core::makeValidRange (dragAnchor, pos, len);
             break;
         }
+        case DragMode::cueBar:
+            if (e.getDistanceFromDragStart() > 6)
+            {
+                if (learnByHold)
+                    processor.armLearn ({});
+
+                learnByHold = false;
+                dragMode = DragMode::none;
+                startDragToPad ("cue:" + juce::String (pressedCue.value), "Cue " + juce::String (pressedCue.value));
+            }
+            return;
+        case DragMode::moveSelection:
+            if (e.getDistanceFromDragStart() > 6 && selection)
+            {
+                dragMode = DragMode::none;
+                startDragToPad ("sel:" + juce::String (selection->start) + ":" + juce::String (selection->end), "New cue");
+            }
+            return;
         case DragMode::none:
             return;
     }
@@ -446,7 +487,34 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
 
 void WaveformView::mouseUp (const juce::MouseEvent&)
 {
+    if (learnByHold && processor.getLearnTarget() == pressedCue)
+        processor.armLearn ({}); // released without pressing a key
+
+    if (dragMode == DragMode::moveSelection)
+        clearSelection(); // a click inside the selection without dragging clears it
+
+    learnByHold = false;
     dragMode = DragMode::none;
+}
+
+void WaveformView::startDragToPad (const juce::String& description, const juce::String& label)
+{
+    auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this);
+
+    if (container == nullptr)
+        return;
+
+    juce::Image image (juce::Image::ARGB, 110, 26, true);
+    {
+        juce::Graphics g (image);
+        g.setColour (theme::brandCopper.withAlpha (0.9f));
+        g.fillRoundedRectangle (image.getBounds().toFloat(), 4.0f);
+        g.setColour (theme::textOnDark);
+        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.drawText (label, image.getBounds(), juce::Justification::centred);
+    }
+
+    container->startDragging (description, this, juce::ScaledImage (image), true);
 }
 
 void WaveformView::mouseDoubleClick (const juce::MouseEvent&)

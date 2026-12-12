@@ -6,7 +6,8 @@ add_executable(samplex_core_tests
     core/RealtimeExchangeTests.cpp
     core/UndoHistoryTests.cpp
     core/SincInterpolatorTests.cpp
-    core/VoiceEngineTests.cpp)
+    core/VoiceEngineTests.cpp
+    core/SpscQueueTests.cpp)
 
 target_link_libraries(samplex_core_tests PRIVATE samplex::core Catch2::Catch2WithMain)
 

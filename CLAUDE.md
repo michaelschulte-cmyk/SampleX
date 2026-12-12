@@ -98,12 +98,17 @@ mit `xvfb-run -a ctest ...`). Sanitizer-Lauf: `-DSAMPLEX_BUILD_PLUGIN=OFF -DCMAK
   InstrumentSnapshot an den Audio-Thread, Note pro Cue (ab 36), State v4 mit Migration,
   Cue-Panel in der GUI, Knob-Drags = 1 Undo-Schritt. 45 Kern- und 14 Integrationstests grün (alter Vorhör-Player entfernt),
   pluginval Strictness 10 bestanden. Noch nicht in einer DAW gehört.
+- Phase 6 (2026-12-12): Instant Mapping: Methode A (Cue-Balken halten + Taste), B (Learn),
+  C (Bereich/Cue auf Pad ziehen), D (Live Chop, sample-genau); Kollision Ersetzen/Layer;
+  Tastatur-Modi Slice/Chromatisch/Hybrid; 4×4-Pads mit 4 Bänken, Pad-Licht, Vorhören per Klick;
+  lock-freie Queues GUI↔Audio. 47 Kern- und 20 Integrationstests grün, pluginval bestanden.
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
 - Michael (2026-12-12): „stelle erst alles fertig, ich teste dann“ → Phasen ohne
   Zwischenfreigabe durcharbeiten, nur bei Entscheidungen/Blockern melden.
 
 ## Exakter Fortsetzungspunkt
-Phase 6: Instant MIDI Mapping und Pads (docs/MIDI_MAPPING.md): Methode A (Cue halten + Taste),
-B (Learn), C (Bereich auf Pad ziehen), D (Live Chop), Kollisionsregeln, Pad-Raster 4×4 mit Bänken,
-Pads in der GUI auslösbar (Vorhören per Maus über eine lock-freie Event-Queue zum Audio-Thread).
+Phase 7: GUI nach docs/DESIGN_SYSTEM.md (Heritage Edition nach Referenzbild, Midnight als
+dunkle Variante): Layout mit Display-Bereich, Pad-Sektion, Inspector, Knob-Look, Schrift,
+Skalierung 75–200 %, Kontrast prüfen, Tastaturbedienung. Funktionen bleiben gleich.
+Danach: erster Mac-Test-Installer (.pkg, AU/VST3/CLAP/Standalone, arm64) per CI für Michael, unsigniert bis ein Apple-Developer-Konto da ist (Michael-Wunsch 2026-12-12).
 Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.

@@ -33,7 +33,7 @@ CuePanel::CuePanel (SampleXProcessor& p) : processor (p)
         channelBox.addItem (juce::String (c), c + 1);
     channelBox.onChange = [this] { apply ([this] (core::CuePlayback& pb) { pb.midiChannel = channelBox.getSelectedId() - 1; }); };
 
-    for (auto* b : { &reverseButton, &monoButton })
+    for (auto* b : { &reverseButton, &monoButton, &chromaticButton })
     {
         b->setColour (juce::ToggleButton::textColourId, theme::textGraphite);
         b->setColour (juce::ToggleButton::tickColourId, theme::brandCopper);
@@ -41,6 +41,25 @@ CuePanel::CuePanel (SampleXProcessor& p) : processor (p)
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (*b);
     }
+
+    chromaticButton.setTooltip ("Play this cue chromatically in the Chromatic and Hybrid key modes; its note is the root key.");
+    chromaticButton.onClick = [this]
+    {
+        if (! updating)
+            processor.setChromaticCue (chromaticButton.getToggleState() ? shownCue : core::CueId {});
+    };
+
+    learnButton.setTooltip ("Press, then play a MIDI key or pad: that key plays this cue.");
+    learnButton.setWantsKeyboardFocus (false);
+    learnButton.setColour (juce::TextButton::buttonColourId, theme::panelGraphite);
+    learnButton.setColour (juce::TextButton::buttonOnColourId, theme::brandCopper);
+    learnButton.setColour (juce::TextButton::textColourOffId, theme::textOnDark);
+    learnButton.setColour (juce::TextButton::textColourOnId, theme::textOnDark);
+    learnButton.onClick = [this]
+    {
+        processor.armLearn (processor.getLearnTarget() == shownCue ? core::CueId {} : shownCue);
+    };
+    addAndMakeVisible (learnButton);
 
     reverseButton.onClick = [this] { apply ([this] (core::CuePlayback& pb) { pb.reverse = reverseButton.getToggleState(); }); };
     monoButton.onClick = [this] { apply ([this] (core::CuePlayback& pb) { pb.mono = monoButton.getToggleState(); }); };
@@ -161,6 +180,11 @@ void CuePanel::refresh()
     channelBox.setSelectedId (pb.midiChannel + 1, juce::dontSendNotification);
     reverseButton.setToggleState (pb.reverse, juce::dontSendNotification);
     monoButton.setToggleState (pb.mono, juce::dontSendNotification);
+    chromaticButton.setToggleState (processor.getChromaticCue() == shownCue, juce::dontSendNotification);
+    chromaticButton.setEnabled (true);
+    const bool learning = processor.getLearnTarget() == shownCue;
+    learnButton.setToggleState (learning, juce::dontSendNotification);
+    learnButton.setButtonText (learning ? "Press a key..." : "Learn");
     pitch.slider.setValue (pb.pitchSemitones, juce::dontSendNotification);
     fine.slider.setValue (pb.fineCents, juce::dontSendNotification);
     gain.slider.setValue (pb.gainDb, juce::dontSendNotification);
@@ -199,7 +223,7 @@ void CuePanel::resized()
     area.removeFromTop (22);
 
     // Left: choices. Right: knobs.
-    auto left = area.removeFromLeft (juce::jmin (420, area.getWidth() / 2));
+    auto left = area.removeFromLeft (juce::jmin (480, area.getWidth() / 2));
     const int rowH = 26;
 
     auto row = [&left, rowH] { auto r = left.removeFromTop (rowH); left.removeFromTop (4); return r; };
@@ -217,7 +241,10 @@ void CuePanel::resized()
     }
     {
         auto r = row();
-        pair (r.removeFromLeft (r.getWidth() / 2 - 4), noteLabel, noteBox);
+        auto noteArea = r.removeFromLeft (r.getWidth() / 2 - 4);
+        learnButton.setBounds (noteArea.removeFromRight (86));
+        noteArea.removeFromRight (4);
+        pair (noteArea, noteLabel, noteBox);
         r.removeFromLeft (8);
         pair (r, channelLabel, channelBox);
     }
@@ -225,8 +252,10 @@ void CuePanel::resized()
         auto r = row();
         pair (r.removeFromLeft (r.getWidth() / 2 - 4), chokeLabel, chokeBox);
         r.removeFromLeft (8);
-        reverseButton.setBounds (r.removeFromLeft (r.getWidth() / 2));
-        monoButton.setBounds (r);
+        const int w3 = r.getWidth() / 3;
+        reverseButton.setBounds (r.removeFromLeft (w3));
+        monoButton.setBounds (r.removeFromLeft (w3));
+        chromaticButton.setBounds (r);
     }
 
     area.removeFromLeft (16);

@@ -4,6 +4,7 @@
 
 #include "SourceManager.h"
 #include "samplex/core/Cue.h"
+#include "samplex/core/VoiceEngine.h"
 
 namespace samplex
 {
@@ -14,6 +15,11 @@ struct ProjectState
     std::vector<SourceRef> sources;
     core::CueCollection cues;
     core::AssetId activeSource;
+
+    // Keyboard and mapping settings (v4, Phase 6; absent in older v4 data = defaults).
+    core::KeyMode keyMode = core::KeyMode::slice;
+    core::CueId chromaticCue;
+    bool layerOnCollision = false; // false: mapping a used note takes it from the other cue
 };
 
 /** Versioned, validating (de)serialisation of ProjectState.
@@ -22,6 +28,7 @@ struct ProjectState
       1  empty state (Phase 2)
       2  single "sourcePath" property (Phase 3)
       3  Sources + Cues with stable ids (Phase 4)
+      4  cue playback settings (Phase 5), key mode / chromatic cue / collision rule (Phase 6)
 
     Reading never throws and never trusts the input: unknown versions and malformed
     data produce an empty or partial state, values are range-checked, cues that

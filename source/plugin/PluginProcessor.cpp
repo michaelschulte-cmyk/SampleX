@@ -41,6 +41,49 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     const int numSamples = buffer.getNumSamples();
     auto* const* out = buffer.getArrayOfWritePointers();
 
+    // Note-ons go through learn and live chop first: while armed, notes are captured, not played.
+    auto handleNoteOn = [this, snapshot] (int channel, int note, float velocity)
+    {
+        NoteEvent ev { note, velocity, -1.0 };
+
+        if (learnArmed.load (std::memory_order_relaxed))
+        {
+            audioToGui.push (ev);
+            return;
+        }
+
+        if (chopArmed.load (std::memory_order_relaxed))
+        {
+            ev.chopPosition = voices.positionOf (internalChannel, chopNote);
+            audioToGui.push (ev);
+            return;
+        }
+
+        voices.noteOn (snapshot, channel, note, velocity);
+        audioToGui.push (ev); // pad lights
+    };
+
+    // Events from the GUI apply at the start of the block.
+    bool startedChop = false;
+
+    for (GuiEvent ev; guiToAudio.pop (ev);)
+    {
+        switch (ev.type)
+        {
+            case GuiEvent::Type::noteOn:  handleNoteOn (padChannel, ev.note, ev.velocity); break;
+            case GuiEvent::Type::noteOff:
+                voices.noteOff (padChannel, ev.note);
+                audioToGui.push ({ ev.note, 0.0f, -1.0 });
+                break;
+            case GuiEvent::Type::chopStart:
+                if (snapshot != nullptr && snapshot->hasAudition)
+                    voices.trigger (snapshot, snapshot->audition, internalChannel, chopNote, 1.0f);
+                startedChop = true;
+                break;
+            case GuiEvent::Type::chopStop: voices.noteOff (internalChannel, chopNote); break;
+        }
+    }
+
     // Sample-accurate: render up to each MIDI event, then apply it.
     int rendered = 0;
     float* offsetPtrs[2] {};
@@ -63,9 +106,12 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         const auto msg = meta.getMessage();
 
         if (msg.isNoteOn())
-            voices.noteOn (snapshot, msg.getChannel(), msg.getNoteNumber(), msg.getFloatVelocity());
+            handleNoteOn (msg.getChannel(), msg.getNoteNumber(), msg.getFloatVelocity());
         else if (msg.isNoteOff())
+        {
             voices.noteOff (msg.getChannel(), msg.getNoteNumber());
+            audioToGui.push ({ msg.getNoteNumber(), 0.0f, -1.0 });
+        }
         else if (msg.isSustainPedalOn())
             voices.sustainPedal (msg.getChannel(), true);
         else if (msg.isSustainPedalOff())
@@ -77,6 +123,10 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     }
 
     renderUpTo (numSamples);
+    chopPlayhead.store (voices.positionOf (internalChannel, chopNote));
+
+    if (startedChop)
+        chopStarted.store (true); // after the playhead, so the GUI never sees "started" with a stale playhead
     instrument.release();
     midi.clear();
 }
@@ -133,12 +183,26 @@ void SampleXProcessor::rebuildInstrument()
 
     snap->rebuildNoteMap();
 
-    // Until the active source has cues, every note plays the whole file (quick audition).
-    if (const auto* asset = snap->findAsset (activeSource); asset != nullptr && ! activeHasCues)
+    if (const auto* asset = snap->findAsset (activeSource))
     {
-        snap->hasFallback = true;
-        snap->fallback.source = activeSource;
-        snap->fallback.range = { 0, asset->lengthInFrames() };
+        snap->hasAudition = true;
+        snap->audition.source = activeSource;
+        snap->audition.range = { 0, asset->lengthInFrames() };
+
+        // Until the active source has cues, every note plays the whole file (quick audition).
+        if (! activeHasCues)
+        {
+            snap->hasFallback = true;
+            snap->fallback = snap->audition;
+        }
+    }
+
+    snap->keyMode = keyMode;
+
+    if (const auto* c = cues.find (chromaticCue); c != nullptr && snap->findAsset (c->source) != nullptr)
+    {
+        snap->hasChromatic = true;
+        snap->chromatic = { c->id, c->source, c->range, c->playback };
     }
 
     instrument.publish (std::move (snap));
@@ -283,6 +347,215 @@ bool SampleXProcessor::redo()
 }
 
 //==============================================================================
+bool SampleXProcessor::takeNoteFromOthers (core::CueId keep, int note)
+{
+    bool changed = false;
+
+    if (layerOnCollision || note < 0)
+        return false;
+
+    for (const auto& c : cues.cues())
+        if (c.id != keep && c.playback.midiNote == note && ! c.locked)
+        {
+            auto pb = c.playback;
+            pb.midiNote = -1;
+            changed = cues.setPlayback (c.id, pb) || changed;
+        }
+
+    return changed;
+}
+
+bool SampleXProcessor::assignNote (core::CueId id, int note)
+{
+    endCueEditGesture();
+    const auto* cue = cues.find (id);
+
+    if (cue == nullptr || cue->locked || note < -1 || note > 127)
+        return false;
+
+    auto before = cues;
+    auto pb = cue->playback;
+    pb.midiNote = note;
+    bool changed = cues.setPlayback (id, pb) && ! (pb == before.find (id)->playback);
+    changed = takeNoteFromOthers (id, note) || changed;
+
+    if (! changed)
+        return false;
+
+    commitCueChange (std::move (before), "Map note");
+    return true;
+}
+
+std::optional<core::CueId> SampleXProcessor::addCueOnNote (core::SourceRange range, int note)
+{
+    endCueEditGesture();
+    auto before = cues;
+    const auto id = cues.addCue (activeSource, range.start, range.end, sources.lengthOf (activeSource));
+
+    if (! id)
+        return std::nullopt;
+
+    auto pb = cues.find (*id)->playback;
+    pb.midiNote = note;
+    cues.setPlayback (*id, pb);
+    takeNoteFromOthers (*id, note);
+    selectedCue = *id;
+    commitCueChange (std::move (before), "Add cue to pad");
+    return id;
+}
+
+void SampleXProcessor::armLearn (core::CueId id)
+{
+    learnTarget = cues.find (id) != nullptr ? id : core::CueId {};
+    learnArmed.store (learnTarget.isValid());
+    ++revision;
+}
+
+void SampleXProcessor::startLiveChop()
+{
+    const auto* slot = sources.find (activeSource);
+
+    if (chopping || slot == nullptr || slot->asset == nullptr)
+        return;
+
+    armLearn ({});
+    chopping = true;
+    chopSource = activeSource;
+    chopMarks.clear();
+    chopStarted.store (false);
+    chopPlayhead.store (-1.0);
+    chopArmed.store (true);
+    guiToAudio.push ({ GuiEvent::Type::chopStart, 0, 0.0f });
+    ++revision;
+}
+
+void SampleXProcessor::stopLiveChop()
+{
+    if (! chopping)
+        return;
+
+    handleNoteEvents(); // take marks that are still queued
+    guiToAudio.push ({ GuiEvent::Type::chopStop, 0, 0.0f });
+    finishLiveChop();
+}
+
+void SampleXProcessor::finishLiveChop()
+{
+    chopping = false;
+    chopArmed.store (false);
+    ++revision;
+
+    const auto len = sources.lengthOf (chopSource);
+    auto marks = std::move (chopMarks);
+    chopMarks.clear();
+
+    if (marks.empty() || len <= 0)
+        return;
+
+    std::stable_sort (marks.begin(), marks.end(), [] (const auto& a, const auto& b) { return a.first < b.first; });
+    auto before = cues;
+    core::CueId last;
+
+    for (size_t i = 0; i < marks.size(); ++i)
+    {
+        const auto start = static_cast<core::SamplePosition> (std::llround (marks[i].first));
+        const auto end = i + 1 < marks.size() ? static_cast<core::SamplePosition> (std::llround (marks[i + 1].first)) : len;
+        const auto id = cues.addCue (chopSource, start, end, len);
+
+        if (! id)
+            continue; // zero-length slice (two notes on the same sample) or cue limit
+
+        auto pb = cues.find (*id)->playback;
+        pb.midiNote = marks[i].second;
+        cues.setPlayback (*id, pb);
+        takeNoteFromOthers (*id, marks[i].second); // a note pressed twice keeps its last slice
+        last = *id;
+    }
+
+    if (last.isValid())
+    {
+        selectedCue = last;
+        commitCueChange (std::move (before), "Live chop");
+    }
+}
+
+void SampleXProcessor::padPressed (int note, float velocity)
+{
+    guiToAudio.push ({ GuiEvent::Type::noteOn, juce::jlimit (0, 127, note), juce::jlimit (0.01f, 1.0f, velocity) });
+}
+
+void SampleXProcessor::padReleased (int note)
+{
+    guiToAudio.push ({ GuiEvent::Type::noteOff, juce::jlimit (0, 127, note), 0.0f });
+}
+
+void SampleXProcessor::handleNoteEvents()
+{
+    for (NoteEvent ev; audioToGui.pop (ev);)
+    {
+        const auto n = static_cast<size_t> (ev.note & 127);
+
+        if (ev.velocity <= 0.0f)
+        {
+            held[n] = false;
+
+            if (heldNote == ev.note)
+            {
+                heldNote = -1;
+                for (int i = 127; i >= 0 && heldNote < 0; --i)
+                    if (held[static_cast<size_t> (i)])
+                        heldNote = i;
+            }
+
+            continue;
+        }
+
+        held[n] = true;
+        heldNote = ev.note;
+        lastNoteOn[n] = juce::Time::getMillisecondCounter();
+        ++revision;
+
+        if (learnTarget.isValid())
+        {
+            const auto target = learnTarget;
+            armLearn ({});
+            assignNote (target, ev.note);
+        }
+        else if (chopping && ev.chopPosition >= 0.0)
+        {
+            chopMarks.emplace_back (ev.chopPosition, ev.note);
+        }
+    }
+
+    // The chop voice reached the end of the file.
+    if (chopping && chopStarted.load() && chopPlayhead.load() < 0.0)
+        finishLiveChop();
+}
+
+void SampleXProcessor::setKeyMode (core::KeyMode mode)
+{
+    keyMode = mode;
+    rebuildInstrument();
+    ++revision;
+    refreshStateCache();
+}
+
+void SampleXProcessor::setChromaticCue (core::CueId id)
+{
+    chromaticCue = cues.find (id) != nullptr ? id : core::CueId {};
+    rebuildInstrument();
+    ++revision;
+    refreshStateCache();
+}
+
+void SampleXProcessor::setLayerOnCollision (bool layer)
+{
+    layerOnCollision = layer;
+    ++revision;
+    refreshStateCache();
+}
+
+//==============================================================================
 void SampleXProcessor::timerCallback()
 {
     pollBackgroundWork();
@@ -308,12 +581,20 @@ void SampleXProcessor::pollBackgroundWork()
         refreshStateCache(); // fingerprints become known once files are opened
     }
 
+    handleNoteEvents();
     instrument.collectGarbage();
 }
 
 void SampleXProcessor::refreshStateCache()
 {
-    auto block = StateSerializer::toBinary ({ sources.getRefs(), cues, activeSource });
+    ProjectState state;
+    state.sources = sources.getRefs();
+    state.cues = cues;
+    state.activeSource = activeSource;
+    state.keyMode = keyMode;
+    state.chromaticCue = chromaticCue;
+    state.layerOnCollision = layerOnCollision;
+    auto block = StateSerializer::toBinary (state);
     std::scoped_lock lock (stateMutex);
     stateCache = std::move (block);
 }
@@ -326,6 +607,19 @@ void SampleXProcessor::applyState (const ProjectState& state)
     history.clear();
     selectedCue = {};
     activeSource = state.activeSource;
+    keyMode = state.keyMode;
+    chromaticCue = state.chromaticCue;
+    layerOnCollision = state.layerOnCollision;
+    armLearn ({});
+
+    if (chopping)
+    {
+        chopping = false;
+        chopArmed.store (false);
+        chopMarks.clear();
+        guiToAudio.push ({ GuiEvent::Type::chopStop, 0, 0.0f });
+    }
+
     rebuildInstrument();
     ++revision;
     refreshStateCache();

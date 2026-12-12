@@ -35,7 +35,7 @@ Referenzprodukten und historischen Samplern, Lizenzlage, Doku-Gerüst.
 - **Gate**: Automatisierte Tests für Start/End-Genauigkeit, Trigger-Timing,
   Klickfreiheit, 44,1–192 kHz, variable Blockgrößen.
 
-## Phase 6 – Instant MIDI Mapping und Pads
+## Phase 6 – Instant MIDI Mapping und Pads ✅ (CC-Learn und freie Pad-Noten offen)
 - Methode A (Hold & Press), B, C (Region auf Pad ziehen), D (Live Chop).
 - Kollisionsverhalten, Slice/Chromatic/Hybrid/Layer-Modus, MIDI Learn, Banken.
 - **Gate**: Cue erstellen + mappen = 1 Geste + 1 Note; Usability-Messung.

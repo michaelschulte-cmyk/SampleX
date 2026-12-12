@@ -42,7 +42,8 @@ private:
 
     juce::ComboBox modeBox, loopBox, chokeBox, noteBox, channelBox;
     juce::Label modeLabel, loopLabel, chokeLabel, noteLabel, channelLabel;
-    juce::ToggleButton reverseButton { "Reverse" }, monoButton { "Mono" };
+    juce::ToggleButton reverseButton { "Reverse" }, monoButton { "Mono" }, chromaticButton { "Chromatic" };
+    juce::TextButton learnButton { "Learn" };
     Knob pitch, fine, gain, pan, attack, release, xfade, velocity;
     juce::Label emptyHint;
 

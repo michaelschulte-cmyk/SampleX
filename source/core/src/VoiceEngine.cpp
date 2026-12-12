@@ -95,6 +95,13 @@ void VoiceEngine::noteOn (const InstrumentSnapshot* snap, int channel, int note,
     if (snap == nullptr || note < 0 || note > 127)
         return;
 
+    if (snap->keyMode == KeyMode::chromatic && snap->hasChromatic)
+    {
+        const int root = snap->chromatic.playback.midiNote >= 0 ? snap->chromatic.playback.midiNote : 60;
+        toggleOrStart (*snap, snap->chromatic, channel, note, velocity, static_cast<float> (note - root));
+        return;
+    }
+
     bool triggered = false;
 
     for (const int index : snap->noteMap[static_cast<size_t> (note)])
@@ -105,30 +112,61 @@ void VoiceEngine::noteOn (const InstrumentSnapshot* snap, int channel, int note,
             continue;
 
         triggered = true;
-
-        if (isToggleMode (cue.playback.mode))
-        {
-            bool stopped = false;
-
-            for (auto& v : voices)
-                if (isSounding (v) && v.stage != Stage::release && v.cue == cue.id)
-                {
-                    release (v);
-                    stopped = true;
-                }
-
-            if (stopped)
-                continue; // this note was the "stop" press
-        }
-
-        startVoice (*snap, cue, channel, note, velocity);
+        toggleOrStart (*snap, cue, channel, note, velocity, 0.0f);
     }
 
-    if (! triggered && snap->hasFallback)
+    if (triggered)
+        return;
+
+    if (snap->keyMode == KeyMode::hybrid && snap->hasChromatic)
+    {
+        const int root = snap->chromatic.playback.midiNote >= 0 ? snap->chromatic.playback.midiNote : 60;
+        toggleOrStart (*snap, snap->chromatic, channel, note, velocity, static_cast<float> (note - root));
+    }
+    else if (snap->hasFallback)
+    {
         startVoice (*snap, snap->fallback, channel, note, velocity);
+    }
 }
 
-void VoiceEngine::startVoice (const InstrumentSnapshot& snap, const PlayableCue& cue, int channel, int note, float velocity) noexcept
+void VoiceEngine::toggleOrStart (const InstrumentSnapshot& snap, const PlayableCue& cue, int channel, int note, float velocity, float extraSemitones) noexcept
+{
+    if (isToggleMode (cue.playback.mode))
+    {
+        bool stopped = false;
+
+        for (auto& v : voices)
+            if (isSounding (v) && v.stage != Stage::release && v.cue == cue.id && v.note == note)
+            {
+                release (v);
+                stopped = true;
+            }
+
+        if (stopped)
+            return; // this note was the "stop" press
+    }
+
+    startVoice (snap, cue, channel, note, velocity, extraSemitones);
+}
+
+void VoiceEngine::trigger (const InstrumentSnapshot* snap, const PlayableCue& cue, int channel, int note, float velocity) noexcept
+{
+    if (snap != nullptr && velocity > 0.0f)
+        toggleOrStart (*snap, cue, channel, note, velocity, 0.0f);
+}
+
+double VoiceEngine::positionOf (int channel, int note) const noexcept
+{
+    const Voice* newest = nullptr;
+
+    for (const auto& v : voices)
+        if (isSounding (v) && v.channel == channel && v.note == note && (newest == nullptr || v.age > newest->age))
+            newest = &v;
+
+    return newest != nullptr ? newest->position : -1.0;
+}
+
+void VoiceEngine::startVoice (const InstrumentSnapshot& snap, const PlayableCue& cue, int channel, int note, float velocity, float extraSemitones) noexcept
 {
     const auto* asset = snap.findAsset (cue.source);
 
@@ -161,8 +199,9 @@ void VoiceEngine::startVoice (const InstrumentSnapshot& snap, const PlayableCue&
     v->held = true;
     v->age = ++ageCounter;
 
-    const double semis = static_cast<double> (pb.pitchSemitones) + static_cast<double> (pb.fineCents) / 100.0;
-    v->increment = asset->sampleRate() / outputRate * std::pow (2.0, semis / 12.0);
+    const double semis = static_cast<double> (pb.pitchSemitones) + static_cast<double> (extraSemitones)
+                       + static_cast<double> (pb.fineCents) / 100.0;
+    v->increment = asset->sampleRate() / outputRate * std::pow (2.0, std::clamp (semis, -72.0, 72.0) / 12.0);
     v->direction = pb.reverse ? -1 : 1;
     v->position = pb.reverse ? static_cast<double> (cue.range.end - 1) : static_cast<double> (cue.range.start);
 

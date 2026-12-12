@@ -14,7 +14,8 @@ namespace ids
         gain ("gainDb"), pan ("pan"), pitch ("pitch"), fine ("fine"), attack ("attack"), decay ("decay"),
         sustain ("sustain"), release ("release"), edgeFade ("edgeFade"), loopXfade ("loopCrossfade"),
         velSens ("velocitySensitivity"), loopStart ("loopStart"), loopEnd ("loopEnd"), choke ("choke"),
-        note ("note"), channel ("channel");
+        note ("note"), channel ("channel"), keyMode ("keyMode"), chromaticCue ("chromaticCue"),
+        layerOnCollision ("layerOnCollision");
 }
 
 namespace
@@ -101,6 +102,9 @@ juce::ValueTree toValueTree (const ProjectState& state)
     juce::ValueTree root (ids::root);
     root.setProperty (ids::version, currentVersion, nullptr);
     root.setProperty (ids::active, static_cast<juce::int64> (state.activeSource.value), nullptr);
+    root.setProperty (ids::keyMode, static_cast<int> (state.keyMode), nullptr);
+    root.setProperty (ids::chromaticCue, static_cast<juce::int64> (state.chromaticCue.value), nullptr);
+    root.setProperty (ids::layerOnCollision, state.layerOnCollision, nullptr);
 
     juce::ValueTree sources (ids::sources);
 
@@ -211,6 +215,16 @@ std::optional<ProjectState> fromValueTree (const juce::ValueTree& root)
             continue; // unknown source or unknown length: cannot validate, drop
 
         state.cues.restoreCue (std::move (cue), it->second);
+    }
+
+    if (version >= 4)
+    {
+        const auto mode = readInt64 (root, ids::keyMode, 0);
+        state.keyMode = mode == 1 ? core::KeyMode::chromatic : mode == 2 ? core::KeyMode::hybrid : core::KeyMode::slice;
+        state.layerOnCollision = static_cast<bool> (root.getProperty (ids::layerOnCollision, false));
+
+        if (const core::CueId chromatic { readId (root, ids::chromaticCue) }; state.cues.find (chromatic) != nullptr)
+            state.chromaticCue = chromatic;
     }
 
     const auto active = readId (root, ids::active);

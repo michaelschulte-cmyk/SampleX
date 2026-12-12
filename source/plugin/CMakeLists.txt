@@ -28,7 +28,8 @@ target_sources(SampleX PRIVATE
     SourceManager.cpp
     StateSerializer.cpp
     WaveformView.cpp
-    CuePanel.cpp)
+    CuePanel.cpp
+    PadGrid.cpp)
 
 target_compile_definitions(SampleX PUBLIC
     JUCE_WEB_BROWSER=0

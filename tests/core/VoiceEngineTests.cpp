@@ -409,3 +409,58 @@ TEST_CASE ("removing a source from the snapshot ends its voices", "[voice]")
     e.render (&empty, o.ptrs, 2, 100);
     CHECK (e.numActiveSlots() == 0);
 }
+
+TEST_CASE ("chromatic and hybrid key modes transpose one cue around its root", "[voice][keys]")
+{
+    VoiceEngine e;
+    e.prepare (rate);
+    auto slice = cue (1, 0, 40'000, 36);
+    auto melodic = cue (2, 0, 40'000, 60);
+    auto s = makeSnapshot (makeDc(), { slice, melodic });
+    s.hasChromatic = true;
+    s.chromatic = melodic;
+    Out o (1000);
+
+    s.keyMode = KeyMode::chromatic;
+    e.noteOn (&s, 1, 72, 1.0f); // an octave above the root
+    render (e, s, o, 1000);
+    CHECK_THAT (e.positionOf (1, 72), WithinAbs (2000.0, 1e-6));
+    e.noteOn (&s, 1, 36, 1.0f); // even mapped notes play the chromatic cue
+    render (e, s, o, 1000);
+    CHECK_THAT (e.positionOf (1, 36), WithinAbs (250.0, 1e-6)); // two octaves down
+
+    e.panic();
+    render (e, s, o, 1000);
+    s.keyMode = KeyMode::hybrid;
+    e.noteOn (&s, 1, 36, 1.0f); // mapped: the slice at original pitch
+    e.noteOn (&s, 1, 48, 1.0f); // unmapped: chromatic, one octave down
+    render (e, s, o, 1000);
+    CHECK_THAT (e.positionOf (1, 36), WithinAbs (1000.0, 1e-6));
+    CHECK_THAT (e.positionOf (1, 48), WithinAbs (500.0, 1e-6));
+
+    e.panic();
+    render (e, s, o, 1000);
+    s.keyMode = KeyMode::slice;
+    e.noteOn (&s, 1, 48, 1.0f); // unmapped, no fallback: silent
+    CHECK (e.numActiveSlots() == 0);
+}
+
+TEST_CASE ("internal triggers play a cue without the note map and report their position", "[voice]")
+{
+    VoiceEngine e;
+    e.prepare (rate);
+    auto s = makeSnapshot (makeDc(), {});
+    auto whole = cue (99, 0, 48'000, -1);
+    Out o (480);
+
+    e.trigger (&s, whole, 0, -2, 1.0f);
+    render (e, s, o, 480);
+    CHECK_THAT (e.positionOf (0, -2), WithinAbs (480.0, 1e-6));
+    CHECK (e.positionOf (1, -2) < 0.0);
+
+    e.noteOff (0, -2);
+    render (e, s, o, 480);
+    render (e, s, o, 480);
+    CHECK (e.numActiveSlots() == 0);
+    CHECK (e.positionOf (0, -2) < 0.0);
+}

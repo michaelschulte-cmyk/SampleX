@@ -7,6 +7,7 @@
 #include "samplex/core/Cue.h"
 #include "samplex/core/VoiceEngine.h"
 #include "samplex/core/RealtimeExchange.h"
+#include "samplex/core/SpscQueue.h"
 #include "samplex/core/UndoHistory.h"
 
 #include <mutex>
@@ -74,6 +75,43 @@ public:
         end are heard immediately but committed once, at the end. */
     void beginCueEditGesture();
     void endCueEditGesture();
+
+    // Mapping (Phase 6, message thread) ----------------------------------------------
+    /** Maps a note to a cue (one undo step). With "replace" collision handling, other
+        unlocked cues on that note lose it; with "layer" they keep it and play together. */
+    bool assignNote (core::CueId id, int note);
+    /** Method C: a dragged waveform selection becomes a cue on the pad's note. */
+    std::optional<core::CueId> addCueOnNote (core::SourceRange range, int note);
+
+    /** Methods A and B: the next incoming note (MIDI or pad) is mapped to this cue and not
+        played. An invalid id disarms. */
+    void armLearn (core::CueId id);
+    [[nodiscard]] core::CueId getLearnTarget() const noexcept { return learnTarget; }
+
+    /** Method D: plays the active source from the start; every note pressed meanwhile marks
+        a slice start at the exact playback position. Stopping (or reaching the end) turns the
+        marks into cues mapped to the notes pressed, as one undo step. */
+    void startLiveChop();
+    void stopLiveChop();
+    [[nodiscard]] bool isLiveChopping() const noexcept { return chopping; }
+    [[nodiscard]] size_t getNumChopMarks() const noexcept { return chopMarks.size(); }
+
+    /** Pads in the GUI. Velocity 0..1. */
+    void padPressed (int note, float velocity);
+    void padReleased (int note);
+    /** Milliseconds counter of the last note-on per note (MIDI or pad), for pad lights. */
+    [[nodiscard]] juce::uint32 getLastNoteOnTime (int note) const noexcept { return lastNoteOn[static_cast<size_t> (note & 127)]; }
+
+    /** Most recently pressed key that is still held (MIDI or pad), or -1. Clicking a cue while
+        a key is held maps that key to the cue (Method B, "hold pad + click"). */
+    [[nodiscard]] int getHeldNote() const noexcept { return heldNote; }
+
+    void setKeyMode (core::KeyMode mode);
+    [[nodiscard]] core::KeyMode getKeyMode() const noexcept { return keyMode; }
+    void setChromaticCue (core::CueId id);
+    [[nodiscard]] core::CueId getChromaticCue() const noexcept { return chromaticCue; }
+    void setLayerOnCollision (bool layer);
+    [[nodiscard]] bool getLayerOnCollision() const noexcept { return layerOnCollision; }
     bool undo();
     bool redo();
     [[nodiscard]] bool canUndo() const noexcept { return history.canUndo(); }
@@ -98,6 +136,27 @@ private:
     void commitCueChange (core::CueCollection before, const char* description);
     void refreshStateCache();
     void rebuildInstrument();
+    void finishLiveChop();
+    void handleNoteEvents();
+    bool takeNoteFromOthers (core::CueId keep, int note);
+
+    struct GuiEvent
+    {
+        enum class Type : std::uint8_t { noteOn, noteOff, chopStart, chopStop } type = Type::noteOn;
+        int note = 0;
+        float velocity = 0.0f;
+    };
+
+    struct NoteEvent
+    {
+        int note = 0;
+        float velocity = 0.0f;
+        double chopPosition = -1.0; // exact source position of the chop voice at the note
+    };
+
+    static constexpr int internalChannel = 0;  // never used by incoming MIDI
+    static constexpr int padChannel = 1;
+    static constexpr int chopNote = -2;
 
     SourceManager sources;
     core::RealtimeExchange<core::InstrumentSnapshot> instrument; // message thread → audio thread
@@ -108,6 +167,22 @@ private:
     core::CueId selectedCue;
     std::uint64_t revision = 0;
     std::optional<core::CueCollection> gestureBefore;
+
+    core::KeyMode keyMode = core::KeyMode::slice;
+    core::CueId chromaticCue;
+    bool layerOnCollision = false;
+    core::CueId learnTarget;
+    bool chopping = false;
+    core::AssetId chopSource;
+    std::vector<std::pair<double, int>> chopMarks; // position, note
+    std::array<juce::uint32, 128> lastNoteOn {};
+    std::array<bool, 128> held {};
+    int heldNote = -1;
+
+    core::SpscQueue<GuiEvent, 256> guiToAudio;
+    core::SpscQueue<NoteEvent, 1024> audioToGui;
+    std::atomic<bool> learnArmed { false }, chopArmed { false }, chopStarted { false };
+    std::atomic<double> chopPlayhead { -1.0 };
 
     std::mutex stateMutex;                         // guards the two members below; never used by the audio thread
     juce::MemoryBlock stateCache;                  // latest serialised state, readable from any thread

@@ -8,6 +8,7 @@
 #include "../../source/plugin/WaveformView.h"
 
 #include <cmath>
+#include <map>
 #include <thread>
 
 using namespace samplex;
@@ -275,6 +276,167 @@ TEST_CASE ("cues play from their mapped notes with their own settings", "[plugin
     CHECK (p.getCues().find (*first)->playback.pitchSemitones >= 12.0f);
     REQUIRE (p.undo());
     CHECK (p.getCues().find (*first)->playback.pitchSemitones <= 0.0f);
+}
+
+namespace
+{
+    struct Rig
+    {
+        juce::ScopedJuceInitialiser_GUI init;
+        SampleXProcessor p;
+        juce::AudioBuffer<float> buffer { 2, 512 };
+
+        explicit Rig (const juce::String& name)
+        {
+            juce::WavAudioFormat wav;
+            p.setPlayConfigDetails (0, 2, testRate, 512);
+            p.prepareToPlay (testRate, 512);
+            p.loadFile (writeTestFile (wav, name, 24));
+            REQUIRE (waitForAsset (p) != nullptr);
+        }
+
+        /** One 512-sample block with the given note-ons (sample offset, note), then background work. */
+        void block (std::initializer_list<std::pair<int, int>> notes = {})
+        {
+            juce::MidiBuffer midi;
+            for (auto [offset, note] : notes)
+                midi.addEvent (juce::MidiMessage::noteOn (1, note, 1.0f), offset);
+            buffer.clear();
+            p.processBlock (buffer, midi);
+            p.pollBackgroundWork();
+        }
+    };
+}
+
+TEST_CASE ("learn maps the next key to the cue without playing it (methods A and B)", "[plugin][mapping]")
+{
+    Rig r ("learn.wav");
+    const auto a = r.p.addCue ({ 1000, 2000 });
+    const auto b = r.p.addCue ({ 3000, 4000 });
+    REQUIRE ((a && b));
+    REQUIRE (r.p.assignNote (*b, 50));
+
+    r.p.armLearn (*a);
+    r.block ({ { 10, 50 } });
+    CHECK (r.buffer.getMagnitude (0, 512) <= 0.0f);         // captured, not played
+    CHECK (r.p.getCues().find (*a)->playback.midiNote == 50);
+    CHECK (r.p.getCues().find (*b)->playback.midiNote == -1); // replace: b lost the key
+    CHECK_FALSE (r.p.getLearnTarget().isValid());
+
+    // Next press plays normally.
+    r.block ({ { 0, 50 } });
+    CHECK (r.buffer.getMagnitude (0, 512) > 0.1f);
+
+    // Layer mode keeps both cues on the key.
+    r.p.setLayerOnCollision (true);
+    REQUIRE (r.p.assignNote (*b, 50));
+    CHECK (r.p.getCues().find (*a)->playback.midiNote == 50);
+    CHECK (r.p.getCues().find (*b)->playback.midiNote == 50);
+
+    // One undo step per mapping.
+    REQUIRE (r.p.undo());
+    CHECK (r.p.getCues().find (*b)->playback.midiNote == -1);
+}
+
+TEST_CASE ("the key that is held is known, for hold pad + click (method B)", "[plugin][mapping]")
+{
+    Rig r ("held.wav");
+    CHECK (r.p.getHeldNote() == -1);
+    r.block ({ { 0, 45 } });
+    CHECK (r.p.getHeldNote() == 45);
+    r.p.padPressed (60, 1.0f);
+    r.block();
+    CHECK (r.p.getHeldNote() == 60);
+    r.p.padReleased (60);
+    r.block();
+    CHECK (r.p.getHeldNote() == 45);
+
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOff (1, 45), 0);
+    r.p.processBlock (r.buffer, midi);
+    r.p.pollBackgroundWork();
+    CHECK (r.p.getHeldNote() == -1);
+}
+
+TEST_CASE ("a selection dropped on a pad becomes a cue on that note (method C)", "[plugin][mapping]")
+{
+    Rig r ("dropc.wav");
+    const auto id = r.p.addCueOnNote ({ 5000, 9000 }, 40);
+    REQUIRE (id);
+    CHECK (r.p.getCues().find (*id)->playback.midiNote == 40);
+    CHECK (r.p.getSelectedCue() == *id);
+    REQUIRE (r.p.undo());
+    CHECK (r.p.getCues().size() == 0);
+}
+
+TEST_CASE ("live chop marks slices at the exact playback position (method D)", "[plugin][mapping]")
+{
+    Rig r ("chop.wav");
+    r.p.startLiveChop();
+    REQUIRE (r.p.isLiveChopping());
+    r.block();                        // chop playback starts at sample 0 of this block
+    r.block ({ { 100, 36 } });        // 512 + 100
+    r.block ({ { 0, 37 }, { 300, 38 } });
+    CHECK (r.buffer.getMagnitude (0, 512) > 0.1f); // the file plays during the chop
+    r.p.stopLiveChop();
+    CHECK_FALSE (r.p.isLiveChopping());
+
+    std::map<int, core::SourceRange> byNote;
+    for (const auto& c : r.p.getCues().cues())
+        byNote[c.playback.midiNote] = c.range;
+
+    REQUIRE (byNote.size() == 3);
+    CHECK (byNote[36].start == 612);
+    CHECK (byNote[36].end == 1024);
+    CHECK (byNote[37].start == 1024);
+    CHECK (byNote[37].end == 1324);
+    CHECK (byNote[38].start == 1324);
+    CHECK (byNote[38].end == testFrames);
+
+    REQUIRE (r.p.undo()); // the whole chop is one step
+    CHECK (r.p.getCues().size() == 0);
+}
+
+TEST_CASE ("pads play their note and light up", "[plugin][mapping]")
+{
+    Rig r ("pads.wav");
+    const auto id = r.p.addCue ({ 20'000, 30'000 });
+    REQUIRE (id);
+    r.p.padPressed (36, 1.0f);
+    r.block();
+
+    for (int i = 60; i < 512; ++i)
+        REQUIRE_THAT (r.buffer.getSample (0, i), Catch::Matchers::WithinAbs (testSignal (0, 20'000 + i), 1e-5));
+
+    CHECK (r.p.getLastNoteOnTime (36) != 0);
+    r.p.padReleased (36);
+    r.block();
+    r.block(); // 15 ms release = 720 samples
+    CHECK (r.p.getVoices().numActiveSlots() == 0);
+    r.block();
+    CHECK (r.buffer.getMagnitude (0, 512) <= 0.0f);
+}
+
+TEST_CASE ("key mode and chromatic cue are applied and saved", "[plugin][mapping][state]")
+{
+    Rig r ("keys.wav");
+    const auto id = r.p.addCue ({ 0, 48'000 });
+    REQUIRE (id);
+    r.p.setChromaticCue (*id);
+    r.p.setKeyMode (core::KeyMode::chromatic);
+    r.p.setLayerOnCollision (true);
+
+    r.block ({ { 0, 48 } }); // root is 36: one octave up = double speed
+    for (int i = 100; i < 512; ++i)
+        REQUIRE_THAT (r.buffer.getSample (0, i), Catch::Matchers::WithinAbs (testSignal (0, 2 * i), 2e-4));
+
+    juce::MemoryBlock state;
+    r.p.getStateInformation (state);
+    SampleXProcessor q;
+    q.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    CHECK (q.getKeyMode() == core::KeyMode::chromatic);
+    CHECK (q.getChromaticCue() == *id);
+    CHECK (q.getLayerOnCollision());
 }
 
 TEST_CASE ("editor renders the real waveform", "[plugin][gui]")

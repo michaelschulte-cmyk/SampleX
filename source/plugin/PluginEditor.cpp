@@ -16,12 +16,13 @@ namespace
 }
 
 SampleXEditor::SampleXEditor (SampleXProcessor& p)
-    : AudioProcessorEditor (p), processor (p), waveform (p), cuePanel (p)
+    : AudioProcessorEditor (p), processor (p), waveform (p), cuePanel (p), pads (p)
 {
     addAndMakeVisible (waveform);
     addAndMakeVisible (cuePanel);
+    addAndMakeVisible (pads);
 
-    for (auto* b : { &loadButton, &relinkButton, &addCueButton, &deleteButton, &lockButton, &undoButton, &redoButton })
+    for (auto* b : { &loadButton, &relinkButton, &addCueButton, &deleteButton, &lockButton, &undoButton, &redoButton, &chopButton })
     {
         styleButton (*b);
         addAndMakeVisible (*b);
@@ -34,6 +35,34 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
     lockButton.onClick = [this] { processor.toggleCueLock (processor.getSelectedCue()); };
     undoButton.onClick = [this] { processor.undo(); };
     redoButton.onClick = [this] { processor.redo(); };
+
+    chopButton.setColour (juce::TextButton::buttonOnColourId, theme::cueRust);
+    chopButton.setTooltip ("Plays the file; every key or pad you press starts a new cue there. Press again to stop.");
+    chopButton.onClick = [this]
+    {
+        if (processor.isLiveChopping())
+            processor.stopLiveChop();
+        else
+            processor.startLiveChop();
+    };
+
+    keyModeBox.addItemList ({ "Keys: Slice", "Keys: Chromatic", "Keys: Hybrid" }, 1);
+    keyModeBox.setTooltip ("Slice: each key plays its cue. Chromatic: all keys play the chromatic cue, transposed. "
+                           "Hybrid: mapped keys play their cue, the others the chromatic cue.");
+    keyModeBox.setColour (juce::ComboBox::backgroundColourId, theme::panelGraphite);
+    keyModeBox.setColour (juce::ComboBox::textColourId, theme::textOnDark);
+    keyModeBox.setColour (juce::ComboBox::arrowColourId, theme::textOnDark);
+    keyModeBox.setWantsKeyboardFocus (false);
+    keyModeBox.onChange = [this] { processor.setKeyMode (static_cast<core::KeyMode> (keyModeBox.getSelectedId() - 1)); };
+    addAndMakeVisible (keyModeBox);
+
+    layerButton.setTooltip ("Off: mapping a key that is already used moves it to the new cue. On: both cues play together.");
+    layerButton.setColour (juce::ToggleButton::textColourId, theme::textGraphite);
+    layerButton.setColour (juce::ToggleButton::tickColourId, theme::brandCopper);
+    layerButton.setColour (juce::ToggleButton::tickDisabledColourId, theme::textGraphite.withAlpha (0.5f));
+    layerButton.setWantsKeyboardFocus (false);
+    layerButton.onClick = [this] { processor.setLayerOnCollision (layerButton.getToggleState()); };
+    addAndMakeVisible (layerButton);
 
     sourceBox.setTextWhenNothingSelected ("No source");
     sourceBox.onChange = [this]
@@ -50,7 +79,7 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
     refreshControls();
     lastInfo = describeSource();
     addCueButton.setEnabled (false);
-    startTimerHz (15);
+    startTimerHz (30);
 }
 
 void SampleXEditor::resized()
@@ -72,14 +101,23 @@ void SampleXEditor::resized()
         toolbar.removeFromLeft (6);
     }
 
+    chopButton.setBounds (toolbar.removeFromLeft (100).reduced (0, 1));
+    toolbar.removeFromLeft (12);
+    keyModeBox.setBounds (toolbar.removeFromLeft (150).reduced (0, 1));
+    toolbar.removeFromLeft (8);
+    layerButton.setBounds (toolbar.removeFromLeft (140));
     relinkButton.setBounds (toolbar.removeFromRight (100).reduced (0, 1));
 
     area.removeFromTop (8);
     infoArea = area.removeFromTop (20);
     area.removeFromTop (6);
-    cuePanel.setBounds (area.removeFromBottom (150));
+    auto bottom = area.removeFromBottom (juce::jlimit (180, 280, area.getHeight() / 2 - 40));
     area.removeFromBottom (10);
     waveform.setBounds (area);
+
+    pads.setBounds (bottom.removeFromRight (bottom.getHeight() - 30 + 0));
+    bottom.removeFromRight (10);
+    cuePanel.setBounds (bottom);
 }
 
 void SampleXEditor::paint (juce::Graphics& g)
@@ -148,12 +186,18 @@ void SampleXEditor::timerCallback()
     }
 
     addCueButton.setEnabled (waveform.getSelection().has_value());
+    pads.updateLights();
 }
 
 void SampleXEditor::refreshControls()
 {
     lastRevision = processor.getRevision();
     cuePanel.refresh();
+    pads.refresh();
+    keyModeBox.setSelectedId (static_cast<int> (processor.getKeyMode()) + 1, juce::dontSendNotification);
+    layerButton.setToggleState (processor.getLayerOnCollision(), juce::dontSendNotification);
+    chopButton.setToggleState (processor.isLiveChopping(), juce::dontSendNotification);
+    chopButton.setButtonText (processor.isLiveChopping() ? "Stop Chop (" + juce::String (processor.getNumChopMarks()) + ")" : "Live Chop");
 
     // Source selector.
     sourceBox.clear (juce::dontSendNotification);

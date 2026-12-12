@@ -2,7 +2,9 @@
 
 Status: Gerüst (angelegt Phase 1, ausgearbeitet in Phase 1).
 
-- Phase 5: Cues spielen über ihre Note (ab 36). Pads, Learn und die Mapping-Methoden A–D folgen in Phase 6. Cues lassen sich in der GUI noch nicht per Maus vorhören.
+- Pads aus der GUI wirken am Blockanfang (nicht sample-genau, wie jeder Mausklick). MIDI ist sample-genau.
+- Pad-Noten fest (A–D = 36–99); CC-Learn für Parameter fehlt noch.
+- Ziehen aus einer bestehenden Markierung heraus bedeutet „auf Pad ziehen“; neue Markierung darin mit Alt/Option-Ziehen.
 - Tonhöhe ist gekoppelt (schneller = höher); getrennte Zeit/Tonhöhe erst mit Elastic (Phase 8).
 - Legato und Multi-Out fehlen noch. Keine CPU-Messung der Voice-Engine auf echter Hardware.
 - Cue-Änderungen gelten ab dem nächsten Anschlag, nicht für schon klingende Stimmen.

@@ -20,6 +20,12 @@ struct PlayableCue
     CuePlayback playback;
 };
 
+/** How notes are turned into cues.
+    slice:     each note plays the cues mapped to it.
+    chromatic: every note plays one cue, transposed by (note - root).
+    hybrid:    mapped notes play their cues, all other notes play the chromatic cue. */
+enum class KeyMode : std::uint8_t { slice, chromatic, hybrid };
+
 /** Immutable description of everything playable, built on the message thread and handed
     to the audio thread through a RealtimeExchange. Owns references to the assets, so assets
     stay alive as long as any snapshot that uses them. */
@@ -38,6 +44,14 @@ struct InstrumentSnapshot
     /** Played on notes that no cue is mapped to (whole active source, gate), if valid. */
     bool hasFallback = false;
     PlayableCue fallback;
+
+    /** The whole active source, for internal triggers (live chop). */
+    bool hasAudition = false;
+    PlayableCue audition;
+
+    KeyMode keyMode = KeyMode::slice;
+    bool hasChromatic = false;
+    PlayableCue chromatic;   // its playback.midiNote is the root key (60 if unmapped)
 
     /** Builds the note map from the cues. Call after filling cues. */
     void rebuildNoteMap();
@@ -80,6 +94,13 @@ public:
     void prepare (double outputSampleRate) noexcept;
 
     void noteOn (const InstrumentSnapshot* snapshot, int channel, int note, float velocity) noexcept;
+
+    /** Starts a cue directly, bypassing the note map (pads, live chop, audition).
+        Use channel 0, which incoming MIDI never uses, and any note id to stop it later. */
+    void trigger (const InstrumentSnapshot* snapshot, const PlayableCue& cue, int channel, int note, float velocity) noexcept;
+
+    /** Source position of the newest sounding voice started with this channel/note, or -1. */
+    [[nodiscard]] double positionOf (int channel, int note) const noexcept;
     void noteOff (int channel, int note) noexcept;
     void sustainPedal (int channel, bool down) noexcept;
     void allNotesOff() noexcept;  // release all voices normally
@@ -125,7 +146,8 @@ private:
     };
 
     [[nodiscard]] bool isSounding (const Voice& v) const noexcept { return v.stage != Stage::idle && v.stage != Stage::fade; }
-    void startVoice (const InstrumentSnapshot& snap, const PlayableCue& cue, int channel, int note, float velocity) noexcept;
+    void startVoice (const InstrumentSnapshot& snap, const PlayableCue& cue, int channel, int note, float velocity, float extraSemitones = 0.0f) noexcept;
+    void toggleOrStart (const InstrumentSnapshot& snap, const PlayableCue& cue, int channel, int note, float velocity, float extraSemitones) noexcept;
     void release (Voice& v) noexcept;
     void fadeOut (Voice& v) noexcept;
     Voice* allocate() noexcept;
