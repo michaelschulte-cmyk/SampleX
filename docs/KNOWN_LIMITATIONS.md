@@ -19,14 +19,14 @@ Status: Gerüst (angelegt Phase 1, ausgearbeitet in Phase 1).
 - Heritage-Recherche nur aus öffentlichen Quellen, keine Hardware-Messung.
 - Keine praktische Prüfung der Referenzprodukte.
 - JUCE 9.0.7 ohne natives CLAP → inoffizielle Erweiterung.
-- Stem-Gewichte lizenzrechtlich ungeklärt.
+- Stem-Trennung noch nicht eingebaut. Lizenzprüfung 2026-12-13: Demucs-Gewichte laut Autor nur für Forschung, Open-Unmix umxl CC BY-NC-SA (nicht kommerziell), Spleeter-Code MIT (Gewichte im selben Repo, kommerziell genutzt). Entscheidung bei Michael.
 - Container ist nur Linux x64; macOS/AU/AAX auf Michaels Mac oder CI.
 - Kein Zugriff auf Vintage-Hardware und keine Lizenzen von Konkurrenzprodukten (Stand 2026-12-12).
 - clap-validator 0.4.1: Seit es den Output-Parameter gibt (Phase 7), läuft auch `param-conversions` durch (33 bestanden, 0 Fehler).
 - clap-validator Warnung `state-invalid-random`: JUCE `setStateInformation` kann kein Fehlschlagen melden; SampleX verwirft ungültige Daten, ohne abzustürzen.
 - Test-Installer für macOS ist nicht signiert/notarisiert (Michael: „erst mal unsigniert, später wenn das Plugin fertig ist“). macOS blockiert ihn beim ersten Öffnen, siehe packaging/macos/INSTALL_DE.md.
 - Kein Windows-Installer (Windows-Builds gibt es als CI-Artefakt, ohne Installer).
-- Layout nach Michaels zweitem Referenzbild (2026-12-12). Nicht übernommen, weil es die Funktion (noch) nicht gibt: Preset-Browser/Save, Tabs SAMPLE/PADS/MOD/SETTINGS, Note Repeat, 16 Levels, Pad Copy, Mute/Solo, Stem-Zerlegung, Formant, „AI Morph“, Bänke E–H, MIDI-Learn für Parameter. „AI“-Beschriftungen bewusst ersetzt (alles regelbasiert).
+- Layout nach Michaels zweitem Referenzbild (2026-12-12). Nicht übernommen, weil es die Funktion (noch) nicht gibt: Preset-Browser/Save, Tabs SAMPLE/PADS/MOD/SETTINGS, Mute/Solo, Stem-Zerlegung, Formant, „AI Morph“, Bänke E–H, MIDI-Learn für Parameter. „AI“-Beschriftungen bewusst ersetzt (alles regelbasiert).
 - Flip/Analyse: regelbasierte Heuristiken, nur an synthetischen Signalen gemessen (docs/FLIP_ENGINE.md). Echte Aufnahmen (Hall, Mischungen, Swing, Live-Drums) können falsch klassifiziert werden; Tempo kann halb/doppelt erkannt werden (Knöpfe ×2 und /2). BPM/Tonart im Display stammen aus dieser Analyse.
 - Flip-Analyse im Hintergrund lässt sich nicht abbrechen (das Ergebnis wird verworfen, wenn die Quelle wechselt).
 - Full Level wird nicht im Projekt gespeichert (Performance-Schalter).
@@ -39,3 +39,8 @@ Status: Gerüst (angelegt Phase 1, ausgearbeitet in Phase 1).
 - Elastic: höchstens 16 gleichzeitig elastische Stimmen, weitere spielen im Tape-Modus. Eingaberate auf 16 Quellframes pro Ausgabesample begrenzt.
 - Elastic: noch kein Hörtest mit echtem Material; Transienten können bei starken Faktoren weich werden. Sync passt nur die Länge an, kein Einrasten auf die Taktposition des Hosts.
 - Elastic: Anschlag kostet einen kurzen Rechenschub (Vorlauf für Start ohne Latenz).
+- Note Repeat und 16 Levels werden nicht im Projekt gespeichert (Spielhilfen). 16 Levels gilt für eine Bank und überdeckt dort die Pads, solange es an ist.
+- Note Repeat ohne laufenden Host: Raster ab dem Anschlag, Tempo aus der Analyse (sonst 120 BPM).
+- Pads per Maus ziehen: Tauschen (Standard) oder Kopieren (Alt/Option beim Loslassen). Kein Kontextmenü dafür.
+- Batch-Edit (Shift-Klick auf Pads) wirkt auf die Regler im Cue-Streifen; die MORE-Ansicht bearbeitet weiter nur den gewählten Cue.
+- Source DNA: siehe docs/SOURCE_DNA.md (geschätzte Parameter, kein Hörtest, ein Medium für alle Quellen).

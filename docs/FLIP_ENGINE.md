@@ -46,3 +46,32 @@ Box deshalb „Sample Flip“ mit dem Zusatz „rule-based analysis“, nie „A
 - Gehaltene Akkorde (Am–F–C–Em): kein Drumloop, kein Takt, Tonart Am.
 - Echte Aufnahmen (Hall, Mischungen, Swing) sind schwerer und **nicht gemessen**. Gate bleibt:
   Evaluation auf legal beschafftem, annotiertem Material.
+
+## Flip Studio (2026-12-13) – umgesetzt
+Generate → Preview → Apply. Alles regelbasiert, kein trainiertes Modell; die Oberfläche sagt „Flip“, nie „AI“.
+
+- **Vibes** (`FlipVibe`): Any, Golden Era, Boom Bap, Dark Trap, Neo-Soul, R&B, Lo-Fi, House, Cinematic,
+  Experimental. Jeder Vibe ist ein Rezept aus 4–5 Techniken, Heritage-Maschinen pro Konzept, einer
+  Hüllkurven-/Reverse-Färbung und einem vorgeschlagenen Aufnahmemedium (nur auf Knopfdruck „INPUT: …“).
+  Die Rezepte sind SampleX' eigene Regeln, angelehnt an öffentliche Produzenten-Anleitungen (Splice,
+  LANDR, Attack Magazine, musicproductionwiki; Links unten). Es ist keine Genre-Erkennung.
+- **Techniken** neu: Half speed, Double speed (Tape-Oktave), Short chops (Viertel-/Halbschlag-Phrasen, mono;
+  „vocal-style“, es gibt keine Gesangs-Erkennung), Hybrid (Kick/Snare auf Pads 1–8, Phrasen auf 9–16).
+  Bestehend: Drum kit, Melodic chop, Chop & re-order, Stabs, Key chops, Stutter, Rearrange & reverse,
+  Pitched up/down. Heritage = Vintage-Resample.
+- **4 Konzepte** pro GENERATE (`generateConcepts`), jedes mit einer anderen Technik des Rezepts
+  (Test: mindestens 3 verschiedene Techniken pro Vibe), eigenem Seed, reproduzierbar.
+- **Preview:** Offline-Render der Pads nacheinander (ein Schlag je Pad, inkl. Pitch, Reverse, Heritage-Print
+  und Source DNA), gespielt über eine interne Stimme. Die Pads ändern sich nicht.
+- **Lock:** gesperrte Konzepte bleiben beim nächsten GENERATE gleich.
+- **Apply:** ganz oder nur die angehakten Pads, ein Undo-Schritt, gesperrte Cues behalten ihre Pads.
+- **Keep key:** nur Oktav-Verschiebungen (Key chops bleiben auf der Tonleiter).
+- **MIDI:** Muster (jedes Pad einmal, Viertel, Tempo der Analyse) als .mid im Export-Ordner „Flips“;
+  Klick speichert, Ziehen in die DAW.
+
+Quellen: https://splice.com/blog/sampling-in-hip-hop-key-eras/ ·
+https://blog.landr.com/sample-flipping ·
+https://musicproductionwiki.com/articles/how-to-chop-samples ·
+https://attackmagazine.com/technique/character-crunch-replicating-the-sound-of-vintage-samplers/2
+
+Grenzen: nur an synthetischen Signalen getestet; Preview-Noten liegen auf einem ca. 5-ms-Raster.

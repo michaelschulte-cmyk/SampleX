@@ -68,6 +68,11 @@ Referenzprodukten und historischen Samplern, Lizenzlage, Doku-Gerüst.
 - Techniken + Stilprofile als nachvollziehbare Regeln, Seeds, Kandidaten-Bewertung.
 - Sperren, Neu generieren, Kombinieren, alles editierbar.
 
+## Upgrade 2026-12-13 ✅
+Source DNA (Clean HD/Vinyl/Reel/Kassette), kompaktes Layout nach SVG, Hold. Press. Play., Snap (Transient/Beat/
+Nulldurchgang), Pads tauschen/kopieren/Audio aufs Pad, Batch-Edit, Speed-Regler, Resample, Flip Studio (9 Vibes,
+4 Konzepte, Preview, Lock, Teil-Apply, MIDI), Note Repeat, 16 Levels.
+
 ## Phase 13 – StemX
 - Nur nach Lizenzentscheidung (siehe LICENSING.md). Asynchron, abbrechbar, gecacht.
 

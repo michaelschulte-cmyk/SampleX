@@ -120,12 +120,20 @@ mit `xvfb-run -a ctest ...`). Sanitizer-Lauf: `-DSAMPLEX_BUILD_PLUGIN=OFF -DCMAK
   (Kick/Snare/Hat, Tempo, Tonart, Drumloop – Heuristik) und Flip (Auto/Drum Kit/Melodic Chop/Re-order),
   neues Layout nach Referenzbild 2 (1280×960, Start 85 %). State v5. 79 Kern- (inkl. ASan/UBSan) und
   30 Integrationstests grün, pluginval Strictness 10 bestanden. Flip/Heritage nur synthetisch gemessen.
+- Upgrade 2026-12-13 (Michaels High-End-Brief + kompaktes SVG-Layout): ganzes Sample spielbar, Gate als Standard,
+  Suno-Export, Heritage-Modelle messbar verschieden, Source DNA (Clean HD/Vinyl/Reel 7.5/15/30/Kassette, Offline-Print
+  pro Quelle, Pegelangleich, A/B), neues Layout (Waveform ~54 %, Cue-Streifen statt Seitenpanel, MORE/FX-Overlays),
+  Hold. Press. Play. (Waveform halten + Taste/Pad = Cue auf Note/Kanal), Snap Transient/Beat/Nulldurchgang mit
+  Cmd/Ctrl-Bypass, Beat-/Taktraster, Pads tauschen/kopieren/Audio aufs Pad, Batch-Edit, Speed-Regler, Resample,
+  Flip Studio (9 Vibes, 4 Konzepte, Preview, Lock, Teil-Apply, MIDI), Note Repeat (Host-Grid, sample-genau),
+  16 Levels. 93 Kern- (auch ASan/UBSan) und 35 Integrationstests grün, pluginval Strictness 10 bestanden.
+  Stem-Trennung: Lizenzprüfung gemacht (Demucs-Gewichte research-only, umxl NC, Spleeter MIT), Entscheidung offen.
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
 - Michael (2026-12-12): „stelle erst alles fertig, ich teste dann“ → Phasen ohne
   Zwischenfreigabe durcharbeiten, nur bei Entscheidungen/Blockern melden.
 
 ## Exakter Fortsetzungspunkt
-Michaels Test des Installers mit Layout 2, Flip und Heritage abwarten bzw. Feedback umsetzen.
-Danach 11 (Resampling/Export). Offen: Heritage XL/MZO-Charaktere/Hybrid, Flip-Evaluation auf echtem
-Material, Note Repeat / Pad Copy / Mute-Solo (im Referenzbild, noch nicht gebaut).
-Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.
+Michaels Test des Installers vom 2026-12-13 abwarten und Feedback umsetzen. Stem-Trennung nach Michaels Wahl
+(Empfehlung Spleeter 4 Stems über ONNX Runtime, außerhalb des Audio-Threads, Stems als neue Quellen).
+Offen: Heritage XL/MZO-Charaktere/Hybrid, Flip-Evaluation auf echtem Material, Mute/Solo, Source DNA pro Quelle,
+Hörtests. Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.
