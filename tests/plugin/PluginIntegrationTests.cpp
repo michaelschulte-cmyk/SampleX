@@ -1852,3 +1852,78 @@ TEST_CASE ("Note Repeat retriggers held notes on the grid; 16 Levels spreads a c
     CHECK (p.getSixteenLevels() == SampleXProcessor::SixteenLevels::off);
     p.releaseResources();
 }
+
+TEST_CASE ("Stems: the installed model splits a sample into four new sources, the original stays", "[plugin][stems]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    if (! SampleXProcessor::isStemModelInstalled())
+    {
+        WARN ("Stem model not installed (set SAMPLEX_STEMS_DIR): skipped");
+        return;
+    }
+    SampleXProcessor p;
+    const auto loop = writeDrumLoop ("stems_loop.wav");
+    p.loadFile (loop);
+    REQUIRE (waitForAsset (p) != nullptr);
+    const auto original = p.getActiveSourceId();
+    const auto sourcesBefore = p.getSources().slots().size();
+
+    REQUIRE (p.startStemSplit());
+    CHECK_FALSE (p.startStemSplit()); // one at a time
+    const auto start = juce::Time::getMillisecondCounterHiRes();
+    for (int i = 0; i < 6000 && p.getStemStatus().running; ++i)
+    {
+        juce::Thread::sleep (20);
+        p.pollBackgroundWork();
+    }
+    INFO (p.getStemStatus().message);
+    REQUIRE_FALSE (p.getStemStatus().running);
+    UNSCOPED_INFO ("split took " << (juce::Time::getMillisecondCounterHiRes() - start) / 1000.0 << " s for 5 s of audio");
+    REQUIRE (p.getLastStemFiles().size() == 4);
+    CHECK (p.getSources().slots().size() == sourcesBefore + 4);
+    CHECK (p.getActiveSourceId() == original);
+
+    // The stems add up to the mix below 16.5 kHz (Spleeter mutes above), and a drum loop lands in "drums".
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    auto read = [&] (const juce::File& f)
+    {
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+        juce::AudioBuffer<float> b (static_cast<int> (r->numChannels), static_cast<int> (r->lengthInSamples));
+        r->read (&b, 0, b.getNumSamples(), 0, true, true);
+        return b;
+    };
+    const auto mix = read (loop);
+    std::vector<double> energy;
+    juce::AudioBuffer<float> sum (mix.getNumChannels(), mix.getNumSamples());
+    sum.clear();
+    for (const auto& f : p.getLastStemFiles())
+    {
+        const auto s = read (f);
+        CHECK (s.getNumSamples() == mix.getNumSamples());
+        double e = 0.0;
+        for (int c = 0; c < s.getNumChannels(); ++c)
+        {
+            sum.addFrom (c, 0, s, c, 0, s.getNumSamples());
+            for (int i = 0; i < s.getNumSamples(); ++i)
+                e += static_cast<double> (s.getSample (c, i)) * s.getSample (c, i);
+        }
+        energy.push_back (e);
+    }
+    double err = 0.0, ref = 0.0;
+    for (int c = 0; c < mix.getNumChannels(); ++c)
+        for (int i = 0; i < mix.getNumSamples(); ++i)
+        {
+            const double d = sum.getSample (c, i) - mix.getSample (c, i);
+            err += d * d;
+            ref += static_cast<double> (mix.getSample (c, i)) * mix.getSample (c, i);
+        }
+    const double residualDb = 10.0 * std::log10 (err / ref + 1e-20);
+    INFO ("energy vocals " << energy[0] << ", drums " << energy[1] << ", bass " << energy[2] << ", other " << energy[3]
+                           << "; residual " << residualDb << " dB");
+    CHECK (residualDb < -12.0); // the test loop has noise hats up to 22 kHz; Spleeter mutes above 16.5 kHz
+    CHECK (energy[1] > energy[0]);
+    CHECK (energy[1] > energy[3]);
+    for (const auto& f : p.getLastStemFiles())
+        f.deleteFile();
+}

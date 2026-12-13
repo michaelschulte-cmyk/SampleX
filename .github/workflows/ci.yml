@@ -72,13 +72,34 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get install -y ffmpeg
 
+      - name: Set up Python (stem model export)
+        if: runner.os != 'Windows'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache stem model bundle
+        if: runner.os != 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: stem-bundle
+          key: stems-${{ matrix.os }}-${{ hashFiles('tools/stems/*') }}
+
+      - name: Build stem model bundle (Spleeter 4 stems + ONNX Runtime)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: tools/stems/make_stem_bundle.sh ${{ runner.os == 'Linux' && 'linux-x64' || 'osx-arm64' }} stem-bundle
+
       - name: Unit and integration tests
         if: runner.os != 'Linux'
-        run: ctest --test-dir build --output-on-failure
+        shell: bash
+        run: |
+          if [ -d stem-bundle ]; then export SAMPLEX_STEMS_DIR="$PWD/stem-bundle"; fi
+          ctest --test-dir build --output-on-failure
 
       - name: Unit and integration tests (Linux, virtual display)
         if: runner.os == 'Linux'
-        run: xvfb-run -a ctest --test-dir build --output-on-failure
+        run: SAMPLEX_STEMS_DIR="$PWD/stem-bundle" xvfb-run -a ctest --test-dir build --output-on-failure
 
       - name: Download pluginval
         shell: bash
@@ -104,7 +125,7 @@ jobs:
         run: |
           VERSION=$(sed -n 's/^project(SampleX VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           BUILD="${VERSION}-test.${GITHUB_RUN_NUMBER}"
-          packaging/macos/build_pkg.sh build/source/plugin/SampleX_artefacts/Release "$VERSION" "SampleX-${BUILD}-macOS.pkg"
+          packaging/macos/build_pkg.sh build/source/plugin/SampleX_artefacts/Release "$VERSION" "SampleX-${BUILD}-macOS.pkg" stem-bundle
           lipo -info build/source/plugin/SampleX_artefacts/Release/VST3/SampleX.vst3/Contents/MacOS/SampleX
           echo "PKG=SampleX-${BUILD}-macOS.pkg" >> "$GITHUB_ENV"
 

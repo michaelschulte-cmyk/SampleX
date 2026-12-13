@@ -2,6 +2,7 @@
 
 #include "samplex/core/SmartCut.h"
 #include "PluginEditor.h"
+#include "StemEngine.h"
 
 namespace samplex
 {
@@ -45,6 +46,8 @@ SampleXProcessor::SampleXProcessor()
 SampleXProcessor::~SampleXProcessor()
 {
     stopTimer();
+    cancelStemSplit();
+    stemPool.removeAllJobs (true, 30000);
     sources.clear();
 }
 
@@ -1210,6 +1213,105 @@ juce::File SampleXProcessor::exportFlipMidi (const core::FlipResult& flip, int b
     return file;
 }
 
+struct SampleXProcessor::StemJob
+{
+    std::atomic<float> progress { 0.0f };
+    std::atomic<bool> cancel { false }, done { false };
+    juce::Array<juce::File> files;   // written by the job, read after done
+    juce::String error;
+    std::shared_ptr<core::stems::Separator> separator; // opened by the job if needed
+};
+
+bool SampleXProcessor::isStemModelInstalled()
+{
+    return StemEngine::findInstall().isValid();
+}
+
+bool SampleXProcessor::startStemSplit()
+{
+    const auto* slot = getActiveSlot();
+    if (stemJob != nullptr || slot == nullptr || slot->asset == nullptr || ! slot->asset->isComplete())
+        return false;
+
+    auto job = std::make_shared<StemJob>();
+    job->separator = stemSeparator;
+    const auto asset = slot->asset; // the original (before Source DNA): stems are new raw sources
+    const auto base = juce::File (slot->ref.path).getFileNameWithoutExtension();
+    stemJob = job;
+    stemMessage = {};
+    ++revision;
+
+    stemPool.addJob ([job, asset, base]
+    {
+        if (job->separator == nullptr)
+        {
+            juce::String error;
+            job->separator = StemEngine::open (StemEngine::findInstall(), error);
+            if (job->separator == nullptr)
+            {
+                job->error = error;
+                job->done = true;
+                return;
+            }
+        }
+        core::stems::Progress progress { [job] (float p)
+        {
+            job->progress = p * 0.95f;
+            return ! job->cancel.load();
+        } };
+        auto result = job->separator->separate (*asset, core::AssetId { 1 }, progress);
+        if (! result.ok())
+        {
+            job->error = result.error == "cancelled" ? juce::String ("Stems cancelled") : juce::String ("Stems failed: ") + result.error;
+            job->done = true;
+            return;
+        }
+
+        auto folder = getExportFolder().getChildFile ("Stems");
+        folder.createDirectory();
+        for (size_t k = 0; k < result.stems.size() && ! job->cancel.load(); ++k)
+        {
+            const auto& st = *result.stems[k];
+            auto file = folder.getNonexistentChildFile (juce::File::createLegalFileName (base + " - " + juce::String (result.names[k])), ".wav", false);
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
+            const auto options = juce::AudioFormatWriterOptions {}.withSampleRate (st.sampleRate())
+                                                                   .withNumChannels (st.numChannels()).withBitsPerSample (24);
+            auto writer = wav.createWriterFor (stream, options);
+            if (writer == nullptr)
+            {
+                job->error = "Could not write " + file.getFullPathName();
+                break;
+            }
+            std::vector<const float*> ptrs;
+            for (int c = 0; c < st.numChannels(); ++c)
+                ptrs.push_back (st.channel (c));
+            writer->writeFromFloatArrays (ptrs.data(), st.numChannels(), static_cast<int> (st.lengthInFrames()));
+            writer.reset();
+            job->files.add (file);
+        }
+        job->progress = 1.0f;
+        job->done = true;
+    });
+    return true;
+}
+
+void SampleXProcessor::cancelStemSplit()
+{
+    if (stemJob != nullptr)
+        stemJob->cancel = true;
+}
+
+SampleXProcessor::StemStatus SampleXProcessor::getStemStatus() const
+{
+    StemStatus s;
+    s.running = stemJob != nullptr;
+    s.progress = stemJob != nullptr ? stemJob->progress.load() : 0.0f;
+    s.message = stemMessage;
+    s.messageTime = stemMessageTime;
+    return s;
+}
+
 const char* SampleXProcessor::repeatRateName (int index) noexcept
 {
     static const char* names[] = { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/32T", "1/64" };
@@ -1616,6 +1718,27 @@ void SampleXProcessor::pollBackgroundWork()
         rebuildInstrument(); // a source became playable (or failed)
         ++revision;
         refreshStateCache(); // fingerprints become known once files are opened
+    }
+
+    // Stems finished: add them as new sources; the original stays active.
+    if (stemJob != nullptr && stemJob->done.load())
+    {
+        const auto job = std::exchange (stemJob, nullptr);
+        if (job->separator != nullptr)
+            stemSeparator = job->separator;
+        lastStemFiles = job->files;
+        if (job->error.isEmpty() && ! job->files.isEmpty())
+        {
+            const auto original = activeSource;
+            for (const auto& f : job->files)
+                loadFile (f);
+            setActiveSource (original);
+            stemMessage = juce::String (job->files.size()) + " stems added as sources (vocals, drums, bass, other). Files in Stems folder.";
+        }
+        else
+            stemMessage = job->error.isNotEmpty() ? job->error : juce::String ("Stems cancelled");
+        stemMessageTime = juce::Time::getMillisecondCounter();
+        ++revision;
     }
 
     // Audio dropped on a pad: map the whole file once it is decoded.

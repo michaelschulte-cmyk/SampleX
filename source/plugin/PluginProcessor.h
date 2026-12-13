@@ -10,6 +10,7 @@
 #include "StateSerializer.h"
 #include "samplex/core/Cue.h"
 #include "samplex/core/Flip.h"
+#include "samplex/core/StemSplit.h"
 #include "samplex/core/VoiceEngine.h"
 #include "samplex/core/RealtimeExchange.h"
 #include "samplex/core/SpscQueue.h"
@@ -198,6 +199,24 @@ public:
     /** Writes a MIDI file that plays the concept's pads once each, a quarter note apart, at
         the tempo, on the notes of the bank. In the export folder's "Flips" folder. */
     juce::File exportFlipMidi (const core::FlipResult& flip, int bank, double bpm) const;
+
+    // Stems (trained model, background thread) ------------------------------------------
+    /** Splits the active source into vocals, drums, bass and other with the installed model
+        (Spleeter 4 stems), writes 24-bit WAVs to the export folder's "Stems" folder and adds
+        them as new sources. The original stays. Returns false if busy, no source or no model. */
+    bool startStemSplit();
+    void cancelStemSplit();
+    struct StemStatus
+    {
+        bool running = false;
+        float progress = 0.0f;
+        juce::String message;   // last result or error
+        juce::uint32 messageTime = 0;
+    };
+    [[nodiscard]] StemStatus getStemStatus() const;
+    [[nodiscard]] static bool isStemModelInstalled();
+    /** Files of the last finished split (for tests). */
+    [[nodiscard]] const juce::Array<juce::File>& getLastStemFiles() const noexcept { return lastStemFiles; }
 
     // Source DNA (virtual recording medium, before Heritage) ---------------------------
     /** One medium for all sources. Rendered offline per source; until the print is ready the
@@ -389,6 +408,13 @@ private:
     OutputRecorder recorder;
     std::shared_ptr<const core::InstrumentSnapshot> lastSnapshot; // message thread copy for offline bounces
     core::AudioAssetPtr conceptAsset;   // Flip Studio preview render
+    struct StemJob;
+    std::shared_ptr<StemJob> stemJob;
+    std::shared_ptr<core::stems::Separator> stemSeparator; // opened once, used by one job at a time
+    juce::String stemMessage;
+    juce::uint32 stemMessageTime = 0;
+    juce::Array<juce::File> lastStemFiles;
+    juce::ThreadPool stemPool { juce::ThreadPoolOptions {}.withThreadName ("Stems").withNumberOfThreads (1) };
     juce::uint32 conceptEndsAt = 0;     // ms counter
     std::array<float, 4> lastSavedFx {};
     juce::SmoothedValue<float> gainSmoother { 1.0f };

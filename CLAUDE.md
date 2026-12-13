@@ -127,13 +127,15 @@ mit `xvfb-run -a ctest ...`). Sanitizer-Lauf: `-DSAMPLEX_BUILD_PLUGIN=OFF -DCMAK
   Cmd/Ctrl-Bypass, Beat-/Taktraster, Pads tauschen/kopieren/Audio aufs Pad, Batch-Edit, Speed-Regler, Resample,
   Flip Studio (9 Vibes, 4 Konzepte, Preview, Lock, Teil-Apply, MIDI), Note Repeat (Host-Grid, sample-genau),
   16 Levels. 93 Kern- (auch ASan/UBSan) und 35 Integrationstests grün, pluginval Strictness 10 bestanden.
-  Stem-Trennung: Lizenzprüfung gemacht (Demucs-Gewichte research-only, umxl NC, Spleeter MIT), Entscheidung offen.
+  Stem-Trennung (Michael wählte Spleeter 4 Stems, MIT): Modell als ONNX (gegen Referenz-Spleeter geprüft), ONNX Runtime
+  1.32 zur Laufzeit geladen, austauschbar über core::stems::Separator/MaskNetwork, STEMS-Knopf, Stems als neue Quellen,
+  Mac-Installer-Option (nur Apple Silicon). 97 Kern- und 36 Integrationstests grün. Siehe docs/STEMS.md.
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
 - Michael (2026-12-12): „stelle erst alles fertig, ich teste dann“ → Phasen ohne
   Zwischenfreigabe durcharbeiten, nur bei Entscheidungen/Blockern melden.
 
 ## Exakter Fortsetzungspunkt
-Michaels Test des Installers vom 2026-12-13 abwarten und Feedback umsetzen. Stem-Trennung nach Michaels Wahl
-(Empfehlung Spleeter 4 Stems über ONNX Runtime, außerhalb des Audio-Threads, Stems als neue Quellen).
+Michaels Test des Installers vom 2026-12-13 (mit Stems) abwarten und Feedback umsetzen. Später ggf. besseres
+Stem-Modell (lizenziertes Demucs/eigenes) hinter core::stems::Separator.
 Offen: Heritage XL/MZO-Charaktere/Hybrid, Flip-Evaluation auf echtem Material, Mute/Solo, Source DNA pro Quelle,
 Hörtests. Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.

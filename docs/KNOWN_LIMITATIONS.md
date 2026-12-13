@@ -19,7 +19,7 @@ Status: Gerüst (angelegt Phase 1, ausgearbeitet in Phase 1).
 - Heritage-Recherche nur aus öffentlichen Quellen, keine Hardware-Messung.
 - Keine praktische Prüfung der Referenzprodukte.
 - JUCE 9.0.7 ohne natives CLAP → inoffizielle Erweiterung.
-- Stem-Trennung noch nicht eingebaut. Lizenzprüfung 2026-12-13: Demucs-Gewichte laut Autor nur für Forschung, Open-Unmix umxl CC BY-NC-SA (nicht kommerziell), Spleeter-Code MIT (Gewichte im selben Repo, kommerziell genutzt). Entscheidung bei Michael.
+- Stem-Trennung: Spleeter 4 Stems, Grenzen siehe docs/STEMS.md (Höhen über 16,5 kHz fehlen, macOS nur Apple Silicon, kein Hörtest).
 - Container ist nur Linux x64; macOS/AU/AAX auf Michaels Mac oder CI.
 - Kein Zugriff auf Vintage-Hardware und keine Lizenzen von Konkurrenzprodukten (Stand 2026-12-12).
 - clap-validator 0.4.1: Seit es den Output-Parameter gibt (Phase 7), läuft auch `param-conversions` durch (33 bestanden, 0 Fehler).

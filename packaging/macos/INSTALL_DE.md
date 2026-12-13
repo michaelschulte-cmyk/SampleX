@@ -34,3 +34,8 @@ Resampling/Export, Flip, Stems. Bitte notiere, was dir auffällt (DAW, macOS-Ver
 ## Deinstallieren
 Die vier Dateien oben löschen: `SampleX.component`, `SampleX.vst3`, `SampleX.clap` und `SampleX.app`.
 Die Einstellungen liegen unter `~/Library/Application Support/MZO Beatz/SampleX`.
+
+## Stem-Trennung
+Die Installer-Option „Stem separation“ legt das Spleeter-Modell (Deezer, MIT) und ONNX Runtime (Microsoft, MIT)
+nach `/Library/Application Support/MZO Beatz/SampleX/Stems` (etwa 110 MB). Sie läuft nur auf Apple Silicon.
+In SampleX: Sample laden, dann STEMS klicken. Die vier Stems erscheinen als neue Samples, das Original bleibt.

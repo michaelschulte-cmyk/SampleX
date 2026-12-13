@@ -48,7 +48,7 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
 
     for (auto* b : { &playButton, &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton,
                      &undoButton, &redoButton, &chopButton, &smartCutButton, &heritageToolButton, &exportToolButton, &heritageButton, &midnightButton,
-                     &flipButton, &resampleButton, &inputButton, &abButton, &fxButton })
+                     &flipButton, &resampleButton, &stemsButton, &inputButton, &abButton, &fxButton })
     {
         b->setWantsKeyboardFocus (false);
         content.addAndMakeVisible (*b);
@@ -61,7 +61,7 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
     closeMoreButton.onClick = [this] { toggleMore(); };
 
     for (auto* b : { &playButton, &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton, &deleteButton,
-                     &lockButton, &chopButton, &smartCutButton, &heritageToolButton, &resampleButton, &inputButton, &closeMoreButton })
+                     &lockButton, &chopButton, &smartCutButton, &heritageToolButton, &resampleButton, &stemsButton, &inputButton, &closeMoreButton })
         darkKey (*b);
 
     addCueButton.setButtonText ("SET CUE");
@@ -76,6 +76,18 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
     resampleButton.setTooltip ("Renders the selected cue as it sounds (pitch, speed, medium, machine, effects) into a new sample. "
                                "The original stays.");
     resampleButton.onClick = [this] { resampleSelectedCue(); };
+    stemsButton.setTooltip ("Splits the sample into vocals, drums, bass and other with a trained model (Spleeter 4 stems by Deezer, MIT), "
+                            "locally on this computer. The stems become new samples; the original stays. Click again to stop.");
+    stemsButton.onClick = [this]
+    {
+        if (processor.getStemStatus().running)
+            processor.cancelStemSplit();
+        else if (! SampleXProcessor::isStemModelInstalled())
+            resampleStatus = "Stem model not installed. The macOS installer puts it in /Library/Application Support/MZO Beatz/SampleX/Stems.";
+        else if (! processor.startStemSplit())
+            resampleStatus = "Load a sample first (and let it finish loading).";
+        content.repaint (footerArea);
+    };
 
     inputButton.setTooltip ("Source DNA: the recording medium the sample came from (Clean, Vinyl, Reel, Cassette). Opens the panel.");
     inputButton.onClick = [this] { toggleSourceDna(); };
@@ -461,9 +473,9 @@ void SampleXEditor::layoutContent()
         waveArea = w;
 
         auto a = actionRow;
-        juce::Button* actions[] = { &addCueButton, &chopButton, &smartCutButton, &flipButton, &heritageToolButton, &exportToolButton, &resampleButton };
-        const int gap = 10;
-        const int aw = (a.getWidth() - gap * 6) / 7;
+        juce::Button* actions[] = { &addCueButton, &chopButton, &smartCutButton, &flipButton, &heritageToolButton, &exportToolButton, &resampleButton, &stemsButton };
+        const int gap = 8;
+        const int aw = (a.getWidth() - gap * 7) / 8;
         for (auto* b : actions)
         {
             b->setBounds (a.removeFromLeft (aw));
@@ -931,7 +943,19 @@ void SampleXEditor::paintContent (juce::Graphics& g)
         g.setFont (theme::label (12.0f, false));
         if (mappingShown.isNotEmpty())
             g.setColour (theme::ledAmber);
-        g.drawText (mappingShown.isNotEmpty() ? mappingShown : resampleStatus.isNotEmpty() ? resampleStatus : lastInfo, r, juce::Justification::centredLeft, true);
+        const auto stems = processor.getStemStatus();
+        juce::String text = mappingShown.isNotEmpty() ? mappingShown : resampleStatus.isNotEmpty() ? resampleStatus : lastInfo;
+        if (stems.running)
+        {
+            g.setColour (theme::ledAmber);
+            text = "STEMS " + juce::String (juce::roundToInt (stems.progress * 100.0f)) + " %  (Spleeter model, running locally; click STEMS to stop)";
+        }
+        else if (stems.message.isNotEmpty() && juce::Time::getMillisecondCounter() - stems.messageTime < 10000 && mappingShown.isEmpty())
+        {
+            g.setColour (theme::ledSage);
+            text = stems.message;
+        }
+        g.drawText (text, r, juce::Justification::centredLeft, true);
     }
 }
 
@@ -1193,6 +1217,14 @@ void SampleXEditor::timerCallback()
     }
     if (sourceDnaPanel.isOpen())
         sourceDnaPanel.repaint(); // rendering state
+    {
+        const auto stems = processor.getStemStatus();
+        const auto label = stems.running ? juce::String ("STOP ") + juce::String (juce::roundToInt (stems.progress * 100.0f)) + " %" : juce::String ("STEMS");
+        if (stemsButton.getButtonText() != label)
+            stemsButton.setButtonText (label);
+        if (stems.running || juce::Time::getMillisecondCounter() - stems.messageTime < 11000)
+            content.repaint (footerArea);
+    }
     content.repaint (infoRow);
     smartCutPanel.poll();
     {

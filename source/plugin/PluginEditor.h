@@ -124,7 +124,7 @@ private:
     juce::TextButton playButton { "PLAY" }, loadButton { "Load" }, prevSourceButton { "<" }, nextSourceButton { ">" },
         relinkButton { "Relink..." }, addCueButton { "Add Cue" }, deleteButton { "Delete" }, lockButton { "Lock" },
         undoButton { "Undo" }, redoButton { "Redo" }, chopButton { "Live Chop" }, smartCutButton { "SmartCut" }, heritageToolButton { "Heritage" }, exportToolButton { "EXPORT" },
-        heritageButton { "Heritage" }, midnightButton { "Midnight" }, flipButton { "FLIP" }, resampleButton { "RESAMPLE" },
+        heritageButton { "Heritage" }, midnightButton { "Midnight" }, flipButton { "FLIP" }, resampleButton { "RESAMPLE" }, stemsButton { "STEMS" },
         inputButton { "CLEAN" }, abButton { "A/B" }, fxButton { "FX" }, closeMoreButton { "CLOSE" };
     juce::ComboBox snapBox, holdBox;
     bool flipOpen = false, fxOpen = false, moreOpen = false;

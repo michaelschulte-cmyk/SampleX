@@ -37,12 +37,16 @@ target_sources(SampleX PRIVATE
     ExportPanel.cpp
     HeritagePrinter.cpp
     MediaPrinter.cpp
+    StemEngine.cpp
     HeritagePanel.cpp
     MasterFx.cpp
     ContextBar.cpp
     PadGrid.cpp
     Theme.cpp
     LookAndFeel.cpp)
+
+# ONNX Runtime C API header only (MIT); the runtime itself is loaded at run time (StemEngine).
+target_include_directories(SampleX PRIVATE ${CMAKE_SOURCE_DIR}/third_party/onnxruntime/include)
 
 target_compile_definitions(SampleX PUBLIC
     JUCE_WEB_BROWSER=0

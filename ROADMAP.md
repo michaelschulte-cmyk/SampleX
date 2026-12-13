@@ -73,7 +73,7 @@ Source DNA (Clean HD/Vinyl/Reel/Kassette), kompaktes Layout nach SVG, Hold. Pres
 Nulldurchgang), Pads tauschen/kopieren/Audio aufs Pad, Batch-Edit, Speed-Regler, Resample, Flip Studio (9 Vibes,
 4 Konzepte, Preview, Lock, Teil-Apply, MIDI), Note Repeat, 16 Levels.
 
-## Phase 13 – StemX
+## Phase 13 – StemX ✅ erste Stufe (Spleeter 4 Stems über ONNX Runtime, austauschbar; docs/STEMS.md)
 - Nur nach Lizenzentscheidung (siehe LICENSING.md). Asynchron, abbrechbar, gecacht.
 
 ## Phase 14 – AAX, Signierung, Host-Validierung, Beta
@@ -85,5 +85,5 @@ Nulldurchgang), Pads tauschen/kopieren/Audio aufs Pad, Batch-Edit, Speed-Regler,
 1. ~~GitHub-Repository~~ Geklärt: privates Repo michaelschulte-cmyk/samplex.
 2. ~~Hardware-Zugang~~ Geklärt 2026-12-12: Michael besitzt keine Vintage-Sampler. Heritage bleibt „inspiriert von“; Grundlage sind Handbücher, Service-Manuals, Datenblätter. Messungen nur, falls später Hardware geliehen/gemietet wird.
 3. ~~Referenzprodukte~~ Geklärt 2026-12-12: Michael besitzt keine Konkurrenzprodukte. Hauptreferenz für ihn sind Akai-Sampler (MPC). Praktische Vergleiche nur über offizielle Testversionen/Demos, sofern verfügbar und lizenzkonform.
-4. **StemX-Weg** (vor Phase 13): kommerzielles SDK, eigenes Modell oder später.
+4. ~~StemX-Weg~~ Geklärt 2026-12-13: Spleeter 4 Stems (MIT) jetzt, Modell austauschbar für später.
 5. **Stretch-Budget** (vor Phase 8): Angebote Rubber Band / élastique einholen?
