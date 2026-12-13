@@ -253,6 +253,41 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
     fullLevelButton.onClick = [this] { processor.setFullLevel (fullLevelButton.getToggleState()); };
     content.addAndMakeVisible (fullLevelButton);
 
+    repeatBox.addItem ("NOTE REPEAT: OFF", 1);
+    for (int i = 0; i < SampleXProcessor::numRepeatRates; ++i)
+        repeatBox.addItem ("REPEAT " + juce::String (SampleXProcessor::repeatRateName (i)), i + 2);
+    repeatBox.setSelectedId (1, juce::dontSendNotification);
+    repeatBox.setWantsKeyboardFocus (false);
+    repeatBox.setTooltip ("Note Repeat: held pads and notes repeat at this rate, on the host's grid while it plays "
+                          "(otherwise at the sample's tempo, or 120 BPM). T = triplets.");
+    repeatBox.onChange = [this]
+    {
+        const int id = repeatBox.getSelectedId();
+        processor.setNoteRepeat (id > 1);
+        if (id > 1)
+            processor.setNoteRepeatRate (id - 2);
+    };
+    content.addAndMakeVisible (repeatBox);
+
+    levelsBox.addItem ("16 LEVELS: OFF", 1);
+    levelsBox.addItem ("16 LEVELS: PITCH", 2);
+    levelsBox.addItem ("16 LEVELS: VELOCITY", 3);
+    levelsBox.addItem ("16 LEVELS: RELEASE", 4);
+    levelsBox.addItem ("16 LEVELS: START", 5);
+    levelsBox.setSelectedId (1, juce::dontSendNotification);
+    levelsBox.setWantsKeyboardFocus (false);
+    levelsBox.setTooltip ("16 Levels: the 16 pads of this bank play the selected cue in 16 steps "
+                          "(pitch -7 to +8 semitones, level, release or start point). Off gives the pads back.");
+    levelsBox.onChange = [this]
+    {
+        const auto mode = static_cast<SampleXProcessor::SixteenLevels> (juce::jlimit (0, 4, levelsBox.getSelectedId() - 1));
+        processor.setSixteenLevels (mode, processor.getSelectedCue(), pads.getBank());
+        if (mode != SampleXProcessor::SixteenLevels::off && processor.getSixteenLevels() == SampleXProcessor::SixteenLevels::off)
+            levelsBox.setSelectedId (1, juce::dontSendNotification); // no cue selected
+        pads.repaint();
+    };
+    content.addAndMakeVisible (levelsBox);
+
     // Master effects and output (automatable parameters).
     const auto setupFx = [this] (FxKnob& k, juce::AudioParameterFloat* param, const char* l1, const char* l2, const char* tip, double def)
     {
@@ -467,7 +502,15 @@ void SampleXEditor::layoutContent()
         keyModeBox.setBounds (b.removeFromRight (132).reduced (0, 2));
         b.removeFromRight (6);
         fullLevelButton.setBounds (b.removeFromRight (104).reduced (0, 1));
-        left.removeFromTop (6);
+        left.removeFromTop (4);
+        perfRowArea = left.removeFromTop (26);
+        {
+            auto pr = perfRowArea;
+            repeatBox.setBounds (pr.removeFromLeft (170).reduced (0, 1));
+            pr.removeFromLeft (8);
+            levelsBox.setBounds (pr.removeFromLeft (200).reduced (0, 1));
+        }
+        left.removeFromTop (4);
         padArea = left;
         pads.setBounds (padArea);
 
@@ -527,6 +570,8 @@ void SampleXEditor::overlayChanged()
         b.setVisible (! moreOpen);
     keyModeBox.setVisible (! moreOpen);
     fullLevelButton.setVisible (! moreOpen);
+    repeatBox.setVisible (! moreOpen);
+    levelsBox.setVisible (! moreOpen);
     cueStrip.setVisible (! moreOpen && ! fxOpen);
     for (auto* c : { static_cast<juce::Component*> (&cuePanel), static_cast<juce::Component*> (&contextBar),
                      static_cast<juce::Component*> (&layerButton), static_cast<juce::Component*> (&closeMoreButton) })
@@ -791,6 +836,15 @@ void SampleXEditor::paintContent (juce::Graphics& g)
         g.setColour (theme::textGraphite);
         g.setFont (theme::label (17.0f));
         g.drawText ("BANK", bankArea.withWidth (56), juce::Justification::centredLeft);
+        if (processor.getSixteenLevels() != SampleXProcessor::SixteenLevels::off)
+        {
+            g.setColour (theme::brandCopper);
+            g.setFont (theme::label (12.0f, false));
+            const auto* c = processor.getCues().find (processor.getSixteenLevelsCue());
+            g.drawText ("Cue " + juce::String (c != nullptr ? (juce::int64) c->id.value : 0) + " on bank "
+                            + juce::String::charToString (static_cast<juce::juce_wchar> ('A' + processor.getSixteenLevelsBank())),
+                        perfRowArea.withTrimmedLeft (382), juce::Justification::centredLeft, true);
+        }
     }
 
     const auto inset = [&g] (juce::Rectangle<int> r, juce::Colour fill)
@@ -1150,6 +1204,8 @@ void SampleXEditor::timerCallback()
             content.repaint (toolbarArea);
             waveform.setAnalysis (flipPanel.getAnalysis());
         }
+        if (const auto& a = flipPanel.getAnalysis(); a.has_value() && a->bpm > 0.0)
+            processor.setRepeatFallbackBpm (a->bpm);
     }
     pads.releaseLiftedKeys(); // also catches keys released while the window lost focus
     pads.updateLights();
@@ -1182,6 +1238,8 @@ void SampleXEditor::refreshControls()
         abButton.setToggleState (processor.getMediaCompare(), juce::dontSendNotification);
     }
     fullLevelButton.setToggleState (processor.getFullLevel(), juce::dontSendNotification);
+    repeatBox.setSelectedId (processor.getNoteRepeat() ? processor.getNoteRepeatRate() + 2 : 1, juce::dontSendNotification);
+    levelsBox.setSelectedId (static_cast<int> (processor.getSixteenLevels()) + 1, juce::dontSendNotification);
     pads.refresh();
     keyModeBox.setSelectedId (static_cast<int> (processor.getKeyMode()) + 1, juce::dontSendNotification);
     layerButton.setToggleState (processor.getLayerOnCollision(), juce::dontSendNotification);

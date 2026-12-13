@@ -221,6 +221,27 @@ public:
     /** Full level: every note plays at full velocity (MIDI and pads), like the classic
         hardware switch. Not saved with the project; a performance switch. */
     void setFullLevel (bool on) noexcept { fullLevel.store (on, std::memory_order_relaxed); ++revision; }
+
+    // Performance (not undoable, not saved: playing aids) ----------------------------------
+    /** Note Repeat: held pads and notes retrigger at the rate, on the host grid while the
+        transport runs (else from the press; without host tempo at the sample's tempo or 120). */
+    static constexpr int numRepeatRates = 8;
+    [[nodiscard]] static const char* repeatRateName (int index) noexcept;
+    [[nodiscard]] static double repeatRateBeats (int index) noexcept;
+    void setNoteRepeat (bool on) noexcept { noteRepeat.store (on, std::memory_order_relaxed); ++revision; }
+    [[nodiscard]] bool getNoteRepeat() const noexcept { return noteRepeat.load (std::memory_order_relaxed); }
+    void setNoteRepeatRate (int index) noexcept { noteRepeatRate.store (juce::jlimit (0, numRepeatRates - 1, index), std::memory_order_relaxed); ++revision; }
+    [[nodiscard]] int getNoteRepeatRate() const noexcept { return noteRepeatRate.load (std::memory_order_relaxed); }
+    void setRepeatFallbackBpm (double bpm) noexcept { repeatFallbackBpm.store (bpm > 30.0 && bpm < 400.0 ? bpm : 120.0, std::memory_order_relaxed); }
+
+    /** 16 Levels: the 16 pads of a bank play one cue in 16 steps of one setting. */
+    enum class SixteenLevels { off, pitch, velocity, release, start };
+    void setSixteenLevels (SixteenLevels mode, core::CueId cue, int bank);
+    [[nodiscard]] SixteenLevels getSixteenLevels() const noexcept { return sixteenMode; }
+    [[nodiscard]] core::CueId getSixteenLevelsCue() const noexcept { return sixteenCue; }
+    [[nodiscard]] int getSixteenLevelsBank() const noexcept { return sixteenBank; }
+    /** The value a pad (0..15) gets in a mode, for the pad labels: "-7 st", "50 %", "120 ms". */
+    [[nodiscard]] static juce::String sixteenLevelsLabel (SixteenLevels mode, int pad);
     [[nodiscard]] bool getFullLevel() const noexcept { return fullLevel.load (std::memory_order_relaxed); }
 
     /** Pads in the GUI. Velocity 0..1. */
@@ -340,6 +361,20 @@ private:
     std::atomic<int> soundingVoices { 0 };
     std::atomic<double> hostTempo { 0.0 };
     std::atomic<bool> fullLevel { false };
+    std::atomic<bool> noteRepeat { false };
+    std::atomic<int> noteRepeatRate { 3 }; // 1/16
+    std::atomic<double> repeatFallbackBpm { 120.0 };
+    struct RepeatHeld
+    {
+        int channel = 0, note = -1;
+        float velocity = 0.0f;
+        double nextTick = 0.0; // samples from the start of the current block
+    };
+    std::array<RepeatHeld, 32> repeatHeld {};
+    struct PlayedNote { int channel = 0, note = -1; float velocity = 0.0f; } playedNote;
+    SixteenLevels sixteenMode = SixteenLevels::off;
+    core::CueId sixteenCue;
+    int sixteenBank = 0;
     std::optional<core::SourceRange> pendingCreate;
     std::vector<std::pair<core::AssetId, int>> pendingPadLoads;
     juce::String mappingMessage;

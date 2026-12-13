@@ -130,7 +130,7 @@ private:
     bool flipOpen = false, fxOpen = false, moreOpen = false;
     juce::String resampleStatus, mappingShown;
     juce::TextButton bankButtons[4], fullLevelButton { "FULL LEVEL" };
-    juce::ComboBox sourceBox, keyModeBox, scaleBox;
+    juce::ComboBox sourceBox, keyModeBox, scaleBox, repeatBox, levelsBox;
     juce::ToggleButton layerButton { "Layer same note" };
     struct FxKnob
     {
@@ -148,7 +148,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::Rectangle<int> headerArea, wordmarkArea, displayArea, inputArea, tabsArea, wavePanel, toolbarArea, waveArea, infoRow, actionRow,
-        flipArea, overlayArea, perfArea, bankArea, padArea, paramArea, moreArea, moreDarkArea,
+        flipArea, overlayArea, perfArea, bankArea, perfRowArea, padArea, paramArea, moreArea, moreDarkArea,
         fxArea, meterArea, footerArea, globalTextArea;
     juce::String lastInfo;
     std::uint64_t lastRevision = ~0ull;

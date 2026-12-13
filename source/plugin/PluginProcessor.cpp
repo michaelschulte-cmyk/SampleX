@@ -105,9 +105,65 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             return;
         }
 
-        voices.noteOn (snapshot, channel, note, fullLevel.load (std::memory_order_relaxed) ? 1.0f : velocity);
+        const float vel = fullLevel.load (std::memory_order_relaxed) ? 1.0f : velocity;
+        voices.noteOn (snapshot, channel, note, vel);
         audioToGui.push (ev); // pad lights
+        playedNote = { channel, note, vel };
     };
+
+    // Note Repeat: held notes retrigger on the rate's grid (host grid while the transport runs,
+    // else from the press), sample-accurate. Fixed-size, no allocation.
+    const int repeatIndex = noteRepeatRate.load (std::memory_order_relaxed);
+    const bool repeatOn = noteRepeat.load (std::memory_order_relaxed);
+    double repeatBpm = hostTempo.load (std::memory_order_relaxed);
+    if (repeatBpm <= 0.0)
+        repeatBpm = repeatFallbackBpm.load (std::memory_order_relaxed);
+    const double repeatSamples = juce::jmax (32.0, repeatRateBeats (repeatIndex) * 60.0 / repeatBpm * currentSampleRate);
+    double ppqAtStart = -1.0;
+    if (auto* hostPlayHead = getPlayHead())
+        if (const auto position = hostPlayHead->getPosition(); position && position->getIsPlaying())
+            ppqAtStart = position->getPpqPosition().orFallback (-1.0);
+
+    auto firstTick = [&] (int pos)
+    {
+        if (ppqAtStart >= 0.0 && hostTempo.load (std::memory_order_relaxed) > 0.0)
+        {
+            // Next grid line after the press, on the host's beat grid.
+            const double samplesPerBeat = 60.0 / repeatBpm * currentSampleRate;
+            const double ppq = ppqAtStart + pos / samplesPerBeat;
+            const double step = repeatRateBeats (repeatIndex);
+            const double next = (std::floor (ppq / step + 1e-9) + 1.0) * step;
+            return static_cast<double> (pos) + (next - ppq) * samplesPerBeat;
+        }
+        return static_cast<double> (pos) + repeatSamples;
+    };
+
+    auto holdNote = [&] (int pos)
+    {
+        if (playedNote.note < 0)
+            return;
+        if (repeatOn)
+        {
+            for (auto& h : repeatHeld)
+                if (h.note < 0 || (h.note == playedNote.note && h.channel == playedNote.channel))
+                {
+                    h = { playedNote.channel, playedNote.note, playedNote.velocity, firstTick (pos) };
+                    break;
+                }
+        }
+        playedNote.note = -1;
+    };
+
+    auto releaseNote = [&] (int channel, int note)
+    {
+        for (auto& h : repeatHeld)
+            if (h.note == note && h.channel == channel)
+                h.note = -1;
+    };
+
+    if (! repeatOn)
+        for (auto& h : repeatHeld)
+            h.note = -1;
 
     // Events from the GUI apply at the start of the block.
     bool startedChop = false, startedPreview = false;
@@ -116,9 +172,13 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     {
         switch (ev.type)
         {
-            case GuiEvent::Type::noteOn:  handleNoteOn (padChannel, ev.note, ev.velocity, true); break;
+            case GuiEvent::Type::noteOn:
+                handleNoteOn (padChannel, ev.note, ev.velocity, true);
+                holdNote (0);
+                break;
             case GuiEvent::Type::noteOff:
                 voices.noteOff (padChannel, ev.note);
+                releaseNote (padChannel, ev.note);
                 audioToGui.push ({ ev.note, 0.0f, -1.0 });
                 break;
             case GuiEvent::Type::chopStart:
@@ -159,15 +219,40 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         rendered = end;
     };
 
+    // Renders up to `end`, retriggering held notes on their repeat ticks on the way.
+    auto advanceTo = [&] (int end)
+    {
+        for (;;)
+        {
+            RepeatHeld* due = nullptr;
+            for (auto& h : repeatHeld)
+                if (h.note >= 0 && h.nextTick < static_cast<double> (end) && (due == nullptr || h.nextTick < due->nextTick))
+                    due = &h;
+            if (due == nullptr)
+                break;
+            const int at = juce::jlimit (rendered, end, static_cast<int> (std::ceil (due->nextTick)));
+            renderUpTo (at);
+            voices.noteOff (due->channel, due->note);
+            voices.noteOn (snapshot, due->channel, due->note, due->velocity);
+            audioToGui.push ({ due->note, due->velocity, -1.0, due->channel == padChannel ? 0 : due->channel });
+            due->nextTick += repeatSamples;
+        }
+        renderUpTo (end);
+    };
+
     for (const auto meta : midi)
     {
-        renderUpTo (juce::jlimit (0, numSamples, meta.samplePosition));
+        advanceTo (juce::jlimit (0, numSamples, meta.samplePosition));
         const auto msg = meta.getMessage();
 
         if (msg.isNoteOn())
+        {
             handleNoteOn (msg.getChannel(), msg.getNoteNumber(), msg.getFloatVelocity(), false);
+            holdNote (rendered);
+        }
         else if (msg.isNoteOff())
         {
+            releaseNote (msg.getChannel(), msg.getNoteNumber());
             voices.noteOff (msg.getChannel(), msg.getNoteNumber());
             audioToGui.push ({ msg.getNoteNumber(), 0.0f, -1.0 });
         }
@@ -176,12 +261,23 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         else if (msg.isSustainPedalOff())
             voices.sustainPedal (msg.getChannel(), false);
         else if (msg.isAllSoundOff() || msg.isResetAllControllers())
+        {
             voices.panic();
+            for (auto& h : repeatHeld)
+                h.note = -1;
+        }
         else if (msg.isAllNotesOff())
+        {
             voices.allNotesOff();
+            for (auto& h : repeatHeld)
+                h.note = -1;
+        }
     }
 
-    renderUpTo (numSamples);
+    advanceTo (numSamples);
+    for (auto& h : repeatHeld)
+        if (h.note >= 0)
+            h.nextTick -= numSamples; // ticks are kept relative to the next block's start
     masterFx.process (buffer, numChannels, numSamples, { fxTape->get(), fxCrush->get(), fxFilter->get(), fxSpace->get() });
 
     // Output gain (smoothed), meters, status.
@@ -365,6 +461,49 @@ void SampleXProcessor::rebuildInstrument()
     {
         snap->hasChromatic = true;
         snap->chromatic = playable (*c);
+    }
+
+    // 16 Levels: the bank's pads play one cue in 16 steps (they override what is mapped there).
+    if (sixteenMode != SixteenLevels::off)
+    {
+        const core::PlayableCue* base = nullptr;
+        for (const auto& pc : snap->cues)
+            if (pc.id == sixteenCue)
+                base = &pc;
+        if (base != nullptr)
+        {
+            const auto copy = *base;
+            for (int i = 0; i < 16; ++i)
+            {
+                auto pc = copy;
+                auto& pb = pc.playback;
+                switch (sixteenMode)
+                {
+                    case SixteenLevels::pitch:    pb.pitchSemitones = juce::jlimit (-48.0f, 48.0f, pb.pitchSemitones + static_cast<float> (i - 7)); break;
+                    case SixteenLevels::velocity:
+                        pb.gainDb += juce::Decibels::gainToDecibels (static_cast<float> (i + 1) / 16.0f);
+                        pb.velocitySensitivity = 0.0f;
+                        break;
+                    case SixteenLevels::release:  pb.releaseMs = std::min (3000.0f, 10.0f * std::pow (1.45f, static_cast<float> (i))); break;
+                    case SixteenLevels::start:
+                    {
+                        const auto len = pc.range.length();
+                        const auto offset = len * i / 16;
+                        pc.range.start += offset;
+                        if (pc.heritagePrint)
+                            pc.displayOffset += static_cast<double> (offset) * pc.displayScale;
+                        break;
+                    }
+                    case SixteenLevels::off: break;
+                }
+                pb.sanitise();
+                const int note = 36 + 16 * sixteenBank + i;
+                if (note > 127)
+                    break;
+                snap->cues.push_back (pc);
+                snap->noteMap[static_cast<size_t> (note)] = { static_cast<int> (snap->cues.size()) - 1 };
+            }
+        }
     }
 
     if (conceptAsset != nullptr)
@@ -1069,6 +1208,42 @@ juce::File SampleXProcessor::exportFlipMidi (const core::FlipResult& flip, int b
     if (! stream.openedOk() || ! midi.writeTo (stream))
         return {};
     return file;
+}
+
+const char* SampleXProcessor::repeatRateName (int index) noexcept
+{
+    static const char* names[] = { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/32T", "1/64" };
+    return names[juce::jlimit (0, numRepeatRates - 1, index)];
+}
+
+double SampleXProcessor::repeatRateBeats (int index) noexcept
+{
+    static const double beats[] = { 1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125, 1.0 / 12.0, 0.0625 };
+    return beats[juce::jlimit (0, numRepeatRates - 1, index)];
+}
+
+void SampleXProcessor::setSixteenLevels (SixteenLevels mode, core::CueId cue, int bank)
+{
+    if (cues.find (cue) == nullptr)
+        mode = SixteenLevels::off;
+    sixteenMode = mode;
+    sixteenCue = mode == SixteenLevels::off ? core::CueId {} : cue;
+    sixteenBank = juce::jlimit (0, 3, bank);
+    rebuildInstrument();
+    ++revision;
+}
+
+juce::String SampleXProcessor::sixteenLevelsLabel (SixteenLevels mode, int pad)
+{
+    switch (mode)
+    {
+        case SixteenLevels::pitch:    return (pad - 7 > 0 ? "+" : "") + juce::String (pad - 7) + " ST";
+        case SixteenLevels::velocity: return juce::String (juce::roundToInt ((pad + 1) * 100.0 / 16.0)) + " %";
+        case SixteenLevels::release:  return juce::String (juce::roundToInt (std::min (3000.0f, 10.0f * std::pow (1.45f, static_cast<float> (pad))))) + " MS";
+        case SixteenLevels::start:    return "START " + juce::String (pad) + "/16";
+        case SixteenLevels::off:      break;
+    }
+    return {};
 }
 
 void SampleXProcessor::startPreview()

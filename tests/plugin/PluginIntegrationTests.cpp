@@ -1758,3 +1758,97 @@ TEST_CASE ("Flip Studio: four concepts, preview without touching the pads, lock,
     }
     p.releaseResources();
 }
+
+TEST_CASE ("Note Repeat retriggers held notes on the grid; 16 Levels spreads a cue over the bank", "[plugin][perform]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    SampleXProcessor p;
+    p.loadFile (writeDrumLoop ("perform_loop.wav"));
+    REQUIRE (waitForAsset (p) != nullptr);
+    const auto cue = p.addCueOnNote ({ 0, 4000 }, 36); // the kick at the start, short
+    REQUIRE (cue.has_value());
+    p.prepareToPlay (44100.0, 512);
+    p.pollBackgroundWork();
+
+    juce::AudioBuffer<float> buffer (2, 512);
+    juce::MidiBuffer midi;
+
+    // Note Repeat 1/16 at 120 BPM (no host): a hit every 5512.5 samples while the note is held.
+    p.setRepeatFallbackBpm (120.0);
+    p.setNoteRepeatRate (3);
+    p.setNoteRepeat (true);
+    std::vector<float> out;
+    midi.addEvent (juce::MidiMessage::noteOn (1, 36, 1.0f), 0);
+    for (int b = 0; b < 60; ++b) // about 0.7 s
+    {
+        buffer.clear();
+        p.processBlock (buffer, midi);
+        midi.clear();
+        out.insert (out.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + 512);
+    }
+    midi.addEvent (juce::MidiMessage::noteOff (1, 36), 0);
+    for (int b = 0; b < 20; ++b)
+    {
+        buffer.clear();
+        p.processBlock (buffer, midi);
+        midi.clear();
+        out.insert (out.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + 512);
+    }
+
+    // Onsets: the level jumps from (near) silence; the cue is 4000 samples, shorter than a step.
+    std::vector<size_t> onsets;
+    for (size_t i = 64; i < out.size(); ++i)
+        if (std::abs (out[i]) > 0.02f && (onsets.empty() || i - onsets.back() > 3000))
+        {
+            bool quietBefore = true;
+            for (size_t j = i - 64; j < i - 8; ++j)
+                quietBefore = quietBefore && std::abs (out[j]) < 0.002f;
+            if (quietBefore || onsets.empty())
+                onsets.push_back (i);
+        }
+    INFO ("onsets: " << onsets.size() << " at " << (onsets.size() > 5 ? juce::String ((int) onsets[0]) + " " + juce::String ((int) onsets[1]) + " " + juce::String ((int) onsets[2]) + " " + juce::String ((int) onsets[3]) + " " + juce::String ((int) onsets[4]) + " " + juce::String ((int) onsets[5]) : juce::String()));
+    REQUIRE (onsets.size() >= 6);
+    for (size_t k = 2; k < 6; ++k) // (the first onset is found late: the scan starts at 64)
+    {
+        const double gap = static_cast<double> (onsets[k] - onsets[k - 1]);
+        CHECK (std::abs (gap - 5512.5) < 40.0); // sample-accurate up to the hit's own onset
+    }
+    const size_t heldUntil = 60 * 512;
+    CHECK (onsets.back() < heldUntil + 600); // no new hits after the release
+    p.setNoteRepeat (false);
+
+    // 16 Levels (pitch): pad 8 plays the cue as it is, pad 16 eight semitones higher (shorter).
+    p.setSixteenLevels (SampleXProcessor::SixteenLevels::pitch, *cue, 0);
+    REQUIRE (p.getSixteenLevels() == SampleXProcessor::SixteenLevels::pitch);
+    auto lengthOf = [&] (int note)
+    {
+        for (int b = 0; b < 20; ++b)
+        {
+            buffer.clear();
+            p.processBlock (buffer, midi);
+        }
+        midi.addEvent (juce::MidiMessage::noteOn (1, note, 1.0f), 0);
+        int last = 0;
+        for (int b = 0; b < 30; ++b)
+        {
+            buffer.clear();
+            p.processBlock (buffer, midi);
+            midi.clear();
+            for (int i = 0; i < 512; ++i)
+                if (std::abs (buffer.getSample (0, i)) > 1e-4f)
+                    last = b * 512 + i;
+        }
+        midi.addEvent (juce::MidiMessage::noteOff (1, note), 0);
+        return last;
+    };
+    const int original = lengthOf (43);
+    const int up = lengthOf (51);
+    INFO ("original " << original << ", +8 st " << up);
+    CHECK (std::abs (original - 4000) < 400);
+    CHECK (std::abs (static_cast<double> (up) - 4000.0 / std::pow (2.0, 8.0 / 12.0)) < 400.0);
+    CHECK (SampleXProcessor::sixteenLevelsLabel (SampleXProcessor::SixteenLevels::pitch, 15) == "+8 ST");
+
+    p.setSixteenLevels (SampleXProcessor::SixteenLevels::off, {}, 0);
+    CHECK (p.getSixteenLevels() == SampleXProcessor::SixteenLevels::off);
+    p.releaseResources();
+}

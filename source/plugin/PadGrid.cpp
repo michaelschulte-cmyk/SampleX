@@ -228,6 +228,16 @@ void PadGrid::paint (juce::Graphics& g)
                 ++layers;
             }
 
+        // 16 Levels: every pad of the bank plays the same cue at another level.
+        juce::String levelLabel;
+        if (const auto mode = processor.getSixteenLevels(); mode != SampleXProcessor::SixteenLevels::off && bank == processor.getSixteenLevelsBank())
+            if (const auto* c = processor.getCues().find (processor.getSixteenLevelsCue()))
+            {
+                mapped = c;
+                layers = 1;
+                levelLabel = SampleXProcessor::sixteenLevelsLabel (mode, pad);
+            }
+
         const bool pressed = pad == pressedPad;
         const bool isSelected = mapped != nullptr && mapped->id == selected;
         const float glowAmount = glow[static_cast<size_t> (pad)];
@@ -322,7 +332,9 @@ void PadGrid::paint (juce::Graphics& g)
 
             g.setColour (theme::padText);
             g.setFont (theme::label (14.5f));
-            const auto name = mapped->name.empty() ? "CUE " + juce::String (mapped->id.value) : juce::String (mapped->name).toUpperCase();
+            auto name = mapped->name.empty() ? "CUE " + juce::String (mapped->id.value) : juce::String (mapped->name).toUpperCase();
+            if (levelLabel.isNotEmpty())
+                name = levelLabel;
             g.drawText (name + (layers > 1 ? "  +" + juce::String (layers - 1) : juce::String()),
                         content.removeFromBottom (17.0f), juce::Justification::bottomLeft, true);
         }
