@@ -198,7 +198,9 @@ void WaveformView::paint (juce::Graphics& g)
     {
         g.setColour (theme::textOnDark);
         g.setFont (theme::label (18.0f, false));
-        const auto msg = slot == nullptr ? juce::String ("Drop an audio file here or click Load")
+        const auto msg = slot == nullptr ? juce::String ("Drop a sample anywhere in the window (or click LOAD)\n"
+                                                         "then GENERATE FLIP, play the pads with Z X C V / A S D F / Q W E R / 1 2 3 4,\n"
+                                                         "and EXPORT a WAV for Suno or your DAW. PLAY or the space bar plays the whole sample.")
                        : slot->message.isNotEmpty() ? slot->message
                                                     : juce::String ("Opening file...");
         g.drawFittedText (msg, mainArea.reduced (20), juce::Justification::centred, 3);

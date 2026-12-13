@@ -15,11 +15,19 @@ namespace samplex::core
     platform). No trained model is involved; the UI calls it "Flip", not "AI". */
 enum class FlipAlgorithm : std::uint8_t
 {
-    automatic,   // drum kit for drum loops, melodic chop otherwise
+    automatic,   // picks a style that fits: drum loops mostly a kit, other samples vary per click
     drumKit,     // kick / snare / hat / perc rows, hats choke each other
-    melodicChop, // musical phrases on the beat grid, ranked by energy and stability
-    reorder,     // beat slices of the whole loop in a shuffled order (chop & re-order)
+    melodicChop, // musical phrases on the beat grid, ranked by level, in time order
+    reorder,     // beat slices of the whole sample in a shuffled order (chop & re-order)
+    stabs,       // short stabs (1/8 - 1/2 beat) on the strongest hits, some re-pitched
+    keyChops,    // one phrase across the pads on the scale of the detected key: play a melody
+    stutter,     // micro chops (about 50 - 100 ms) for stutter and fills, mono
+    rearrange,   // 1/8-note slices, rearranged, some reversed (break and groove flips)
+    pitchedUp,   // phrases pitched up 3 - 7 semitones on tape (sped-up soul)
+    pitchedDown, // phrases pitched down 3 - 5 semitones on tape (slowed, darker)
 };
+
+inline constexpr int numFlipAlgorithms = 10;
 
 [[nodiscard]] const char* flipAlgorithmName (FlipAlgorithm) noexcept;
 
@@ -27,7 +35,8 @@ struct FlipSettings
 {
     FlipAlgorithm algorithm = FlipAlgorithm::automatic;
     float density = 0.75f;   // 0..1 -> 4..16 pads
-    float variation = 0.3f;  // 0..1: pitch/reverse variants, randomness of the choice
+    float variation = 0.3f;  // 0..1: pitch/reverse variants, randomness of the choice; above
+                             // 0.5 a flip may get one vintage (Heritage) character
     std::uint32_t seed = 1;
 };
 
@@ -43,6 +52,7 @@ struct FlipCue
 struct FlipResult
 {
     FlipAlgorithm used = FlipAlgorithm::melodicChop;
+    HeritageModel character = HeritageModel::off; // vintage character given to every cue, if any
     std::vector<FlipCue> cues;
     std::string summary;     // one line for the UI, honest about what was found
 };

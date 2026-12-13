@@ -110,7 +110,7 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     };
 
     // Events from the GUI apply at the start of the block.
-    bool startedChop = false;
+    bool startedChop = false, startedPreview = false;
 
     for (GuiEvent ev; guiToAudio.pop (ev);)
     {
@@ -127,6 +127,13 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 startedChop = true;
                 break;
             case GuiEvent::Type::chopStop: voices.noteOff (internalChannel, chopNote); break;
+            case GuiEvent::Type::previewStart:
+                voices.noteOff (internalChannel, previewNote);
+                if (snapshot != nullptr && snapshot->hasAudition)
+                    voices.trigger (snapshot, snapshot->audition, internalChannel, previewNote, 0.9f);
+                startedPreview = true;
+                break;
+            case GuiEvent::Type::previewStop: voices.noteOff (internalChannel, previewNote); break;
         }
     }
 
@@ -188,6 +195,8 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         buffer.applyGain (0, numSamples, gainSmoother.getTargetValue());
     }
 
+    recorder.process (buffer.getArrayOfReadPointers(), numChannels, numSamples);
+
     if (numChannels > 0 && numSamples > 0)
     {
         const float l = buffer.getMagnitude (0, 0, numSamples);
@@ -203,6 +212,9 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     soundingVoices.store (voices.numSoundingVoices(), std::memory_order_relaxed);
     chopPlayhead.store (voices.positionOf (internalChannel, chopNote));
 
+    previewPlayhead.store (voices.positionOf (internalChannel, previewNote));
+    if (startedPreview)
+        previewStarted.store (true);
     if (startedChop)
         chopStarted.store (true); // after the playhead, so the GUI never sees "started" with a stale playhead
     instrument.release();
@@ -329,6 +341,7 @@ void SampleXProcessor::rebuildInstrument()
     }
 
     heritagePrinter.retain (heritageCues);
+    lastSnapshot = snap;
     instrument.publish (std::move (snap));
 }
 
@@ -569,6 +582,111 @@ void SampleXProcessor::armLearn (core::CueId id)
     ++revision;
 }
 
+juce::File SampleXProcessor::getExportFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("SampleX Exports");
+}
+
+bool SampleXProcessor::startRecording()
+{
+    const auto name = "SampleX take " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S") + ".wav";
+    const bool ok = recorder.start (getExportFolder().getChildFile ("Recordings").getChildFile (name), currentSampleRate);
+    ++revision;
+    return ok;
+}
+
+void SampleXProcessor::stopRecording()
+{
+    recorder.stop();
+    ++revision;
+}
+
+juce::AudioBuffer<float> SampleXProcessor::bounceCue (core::CueId id, double seconds, double& sampleRate) const
+{
+    sampleRate = currentSampleRate > 0.0 ? currentSampleRate : 48000.0;
+    if (lastSnapshot == nullptr)
+        return {};
+
+    const core::PlayableCue* cue = nullptr;
+    for (const auto& c : lastSnapshot->cues)
+        if (c.id == id)
+            cue = &c;
+    if (cue == nullptr)
+        return {};
+
+    auto engine = std::make_unique<core::VoiceEngine>();
+    engine->prepare (sampleRate);
+    engine->setTempo (getHostTempo());
+    engine->setGlobalPitch (static_cast<double> (globalPitch->get()) + static_cast<double> (globalFine->get()) / 100.0);
+
+    constexpr int block = 512, note = 60;
+    const auto maxFrames = static_cast<int> (std::min (seconds, 600.0) * sampleRate);
+    const bool loops = cue->playback.mode == core::PlayMode::loopHold || cue->playback.mode == core::PlayMode::loopToggle;
+
+    // One pass (or the whole time for looping cues).
+    std::vector<float> left, right;
+    juce::AudioBuffer<float> chunk (2, block);
+    engine->trigger (lastSnapshot.get(), *cue, 0, note, 1.0f);
+    bool released = false;
+    for (int rendered = 0; rendered < maxFrames;)
+    {
+        chunk.clear();
+        engine->render (lastSnapshot.get(), chunk.getArrayOfWritePointers(), 2, block);
+        left.insert (left.end(), chunk.getReadPointer (0), chunk.getReadPointer (0) + block);
+        right.insert (right.end(), chunk.getReadPointer (1), chunk.getReadPointer (1) + block);
+        rendered += block;
+        if (loops && ! released && rendered >= maxFrames - static_cast<int> (sampleRate * 0.05))
+        {
+            engine->noteOff (0, note);
+            released = true;
+        }
+        if (engine->numActiveSlots() == 0)
+            break;
+    }
+
+    // Drop the silent tail of the last block, then repeat the pass up to the length.
+    auto len = left.size();
+    while (len > 0 && std::abs (left[len - 1]) < 1e-7f && std::abs (right[len - 1]) < 1e-7f)
+        --len;
+    if (len == 0)
+        return {};
+    const auto passes = loops ? 1 : std::max<size_t> (1, (static_cast<size_t> (maxFrames) + len - 1) / len);
+
+    juce::AudioBuffer<float> out (2, static_cast<int> (len * passes));
+    for (size_t k = 0; k < passes; ++k)
+    {
+        out.copyFrom (0, static_cast<int> (k * len), left.data(), static_cast<int> (len));
+        out.copyFrom (1, static_cast<int> (k * len), right.data(), static_cast<int> (len));
+    }
+
+    // Master effects and output level, as heard.
+    MasterFx fx;
+    fx.prepare (sampleRate, out.getNumSamples());
+    fx.process (out, 2, out.getNumSamples(), { fxTape->get(), fxCrush->get(), fxFilter->get(), fxSpace->get() });
+    out.applyGain (juce::Decibels::decibelsToGain (outputGain->get(), -48.0f));
+    return out;
+}
+
+void SampleXProcessor::startPreview()
+{
+    const auto* slot = getActiveSlot();
+    if (slot == nullptr || slot->asset == nullptr)
+        return;
+    previewing = true;
+    previewStarted.store (false);
+    guiToAudio.push ({ GuiEvent::Type::previewStart, 0, 0.0f });
+    ++revision;
+}
+
+void SampleXProcessor::stopPreview()
+{
+    if (! previewing)
+        return;
+    previewing = false;
+    guiToAudio.push ({ GuiEvent::Type::previewStop, 0, 0.0f });
+    ++revision;
+}
+
 void SampleXProcessor::startLiveChop()
 {
     const auto* slot = sources.find (activeSource);
@@ -748,20 +866,15 @@ int SampleXProcessor::applyFlip (const core::FlipResult& flip, int bank)
     const int firstNote = 36 + bank * 16;
     auto before = cues;
 
-    // Clear the bank: unlocked cues on its notes go, locked ones keep their audio and settings.
+    // Clear the bank: unlocked cues on its notes go. Locked cues stay on their pad and the
+    // flip leaves that pad alone (lock the chops you like, generate again for the rest).
     std::vector<core::CueId> remove;
+    std::array<bool, 16> lockedPad {};
     for (const auto& c : cues.cues())
         if (c.playback.midiNote >= firstNote && c.playback.midiNote < firstNote + 16)
         {
             if (c.locked)
-            {
-                // Locked cues refuse playback edits; unlock briefly to free the note.
-                auto pb = c.playback;
-                pb.midiNote = -1;
-                cues.setLocked (c.id, false);
-                cues.setPlayback (c.id, pb);
-                cues.setLocked (c.id, true);
-            }
+                lockedPad[static_cast<size_t> (c.playback.midiNote - firstNote)] = true;
             else
                 remove.push_back (c.id);
         }
@@ -772,6 +885,8 @@ int SampleXProcessor::applyFlip (const core::FlipResult& flip, int bank)
     int made = 0;
     for (const auto& fc : flip.cues)
     {
+        if (lockedPad[static_cast<size_t> (juce::jlimit (0, 15, fc.pad))])
+            continue;
         const auto id = cues.addCue (activeSource, fc.range.start, fc.range.end, len, fc.name);
         if (! id)
             continue;
@@ -841,6 +956,13 @@ void SampleXProcessor::handleNoteEvents()
         {
             chopMarks.emplace_back (ev.chopPosition, ev.note);
         }
+    }
+
+    // The preview voice reached the end of the file.
+    if (previewing && previewStarted.load() && previewPlayhead.load() < 0.0)
+    {
+        previewing = false;
+        ++revision;
     }
 
     // The chop voice reached the end of the file.

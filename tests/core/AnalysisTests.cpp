@@ -199,8 +199,9 @@ TEST_CASE ("Flip builds a drum kit with kicks, snares and choked hats in rows", 
     const auto an = analyseSample (*a, { 0, static_cast<SamplePosition> (x.size()) });
 
     FlipSettings s;
-    s.algorithm = FlipAlgorithm::automatic;
+    s.algorithm = FlipAlgorithm::drumKit;
     s.density = 1.0f;
+    s.variation = 0.0f;
     const auto flip = generateFlip (*a, an, s);
     std::printf ("%s\n", flip.summary.c_str());
 
@@ -215,7 +216,7 @@ TEST_CASE ("Flip builds a drum kit with kicks, snares and choked hats in rows", 
         if (c.pad < 4) { CHECK (h->cls == HitClass::kick); ++kicks; }
         else if (c.pad < 8) { CHECK (h->cls == HitClass::snare); ++snares; }
         else if (c.pad < 12) { CHECK (h->cls == HitClass::hat); CHECK (c.playback.chokeGroup == 1); ++hats; }
-        CHECK (c.playback.mode == PlayMode::oneShot);
+        CHECK (c.playback.mode == PlayMode::gate); // Michael: every cue plays only while held
         CHECK (c.range.end > c.range.start);
     }
     CHECK (kicks >= 2);
@@ -271,4 +272,69 @@ TEST_CASE ("FlipRandom gives the same sequence everywhere", "[flip]")
     FlipRandom r (1);
     CHECK (r.next() == 270369u);
     CHECK (r.next() == 67634689u);
+}
+
+TEST_CASE ("every Flip style makes gated cues inside the sample, and styles differ", "[flip]")
+{
+    const double rate = 44100.0;
+    for (const bool drums : { true, false })
+    {
+        const auto x = drums ? drumLoop (96.0, rate) : chords (rate);
+        const auto a = makeAsset (x, rate);
+        const auto an = analyseSample (*a, { 0, static_cast<SamplePosition> (x.size()) });
+
+        std::vector<std::vector<SourceRange>> layouts;
+        for (int algo = 1; algo < numFlipAlgorithms; ++algo)
+            for (const float variation : { 0.0f, 1.0f })
+            {
+                FlipSettings s;
+                s.algorithm = static_cast<FlipAlgorithm> (algo);
+                s.density = 1.0f;
+                s.variation = variation;
+                s.seed = 7;
+                const auto f = generateFlip (*a, an, s);
+                INFO (flipAlgorithmName (s.algorithm) << ": " << f.summary);
+                CHECK (f.cues.size() >= 4);
+                std::vector<int> padsUsed;
+                std::vector<SourceRange> ranges;
+                for (const auto& c : f.cues)
+                {
+                    CHECK (c.playback.mode == PlayMode::gate);
+                    CHECK (c.range.start >= 0);
+                    CHECK (c.range.end <= an.range.end);
+                    CHECK (c.range.length() >= 64);
+                    CHECK (c.pad >= 0);
+                    CHECK (c.pad < 16);
+                    CHECK (std::find (padsUsed.begin(), padsUsed.end(), c.pad) == padsUsed.end());
+                    padsUsed.push_back (c.pad);
+                    ranges.push_back (c.range);
+                }
+                if (variation == 0.0f)
+                    layouts.push_back (ranges);
+            }
+
+        // Styles are not all the same layout.
+        int distinct = 0;
+        for (size_t i = 0; i < layouts.size(); ++i)
+            if (std::none_of (layouts.begin(), layouts.begin() + static_cast<long> (i), [&] (auto& l) { return l == layouts[i]; }))
+                ++distinct;
+        CHECK (distinct >= 6);
+    }
+}
+
+TEST_CASE ("key chops play the phrase on the minor scale", "[flip]")
+{
+    const double rate = 48000.0;
+    const auto x = chords (rate);
+    const auto a = makeAsset (x, rate);
+    const auto an = analyseSample (*a, { 0, static_cast<SamplePosition> (x.size()) });
+    FlipSettings s;
+    s.algorithm = FlipAlgorithm::keyChops;
+    s.density = 1.0f;
+    s.variation = 0.0f;
+    const auto f = generateFlip (*a, an, s);
+    REQUIRE (f.cues.size() == 16);
+    const float expected[] = { -12, -10, -9, -7, -5, -4, -2, 0, 2, 3, 5, 7, 8, 10, 12, 14 };
+    for (const auto& c : f.cues)
+        CHECK (c.playback.pitchSemitones == expected[c.pad]);
 }

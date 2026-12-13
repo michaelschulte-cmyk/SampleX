@@ -4,6 +4,7 @@
 
 #include "HeritagePrinter.h"
 #include "MasterFx.h"
+#include "OutputRecorder.h"
 #include "SourceManager.h"
 #include "StateSerializer.h"
 #include "samplex/core/Cue.h"
@@ -103,6 +104,24 @@ public:
     [[nodiscard]] bool isLiveChopping() const noexcept { return chopping; }
     [[nodiscard]] size_t getNumChopMarks() const noexcept { return chopMarks.size(); }
 
+    /** Plays the whole active source from the start (Play button / space bar). Stops at the
+        end or with stopPreview(). */
+    void startPreview();
+    void stopPreview();
+    [[nodiscard]] bool isPreviewing() const noexcept { return previewing; }
+
+    // Recording and export (message thread) ------------------------------------------
+    /** Folder for exports: Music/SampleX Exports (recordings in its "Recordings" subfolder). */
+    [[nodiscard]] static juce::File getExportFolder();
+    /** Records the output (everything that plays) to a new WAV in the Recordings folder. */
+    bool startRecording();
+    void stopRecording();
+    [[nodiscard]] const OutputRecorder& getRecorder() const noexcept { return recorder; }
+    /** Renders the cue offline exactly as it sounds (pitch, Heritage, global pitch, master
+        effects and output level), repeated until at least `seconds`. Empty if not playable.
+        Loop modes are held for `seconds`. */
+    [[nodiscard]] juce::AudioBuffer<float> bounceCue (core::CueId id, double seconds, double& sampleRate) const;
+
     // SmartCut (Phase 9, message thread) ---------------------------------------------
     enum class SmartCutMode { transients, equal, beats };
     struct SmartCutRequest
@@ -133,7 +152,8 @@ public:
 
     // Flip (Phase 12, message thread) ---------------------------------------------------
     /** Puts a flip on the pads of one bank (notes 36 + 16 * bank ...), as one undo step.
-        Unlocked cues on those notes are removed, locked ones only lose the note. The flip's
+        Unlocked cues on those notes are removed; locked ones keep their pad, which the flip
+        then skips (lock what you like, generate again for the rest). The flip's
         cues are new cues of the active source. Returns how many were made. */
     int applyFlip (const core::FlipResult& flip, int bank = 0);
 
@@ -213,7 +233,7 @@ private:
 
     struct GuiEvent
     {
-        enum class Type : std::uint8_t { noteOn, noteOff, chopStart, chopStop } type = Type::noteOn;
+        enum class Type : std::uint8_t { noteOn, noteOff, chopStart, chopStop, previewStart, previewStop } type = Type::noteOn;
         int note = 0;
         float velocity = 0.0f;
     };
@@ -228,6 +248,7 @@ private:
     static constexpr int internalChannel = 0;  // never used by incoming MIDI
     static constexpr int padChannel = 1;
     static constexpr int chopNote = -2;
+    static constexpr int previewNote = -3;
 
     SourceManager sources;
     core::RealtimeExchange<core::InstrumentSnapshot> instrument; // message thread → audio thread
@@ -243,7 +264,9 @@ private:
     core::CueId chromaticCue;
     bool layerOnCollision = false;
     core::CueId learnTarget;
-    bool chopping = false;
+    bool chopping = false, previewing = false;
+    std::atomic<bool> previewStarted { false };
+    std::atomic<double> previewPlayhead { -1.0 };
     core::AssetId chopSource;
     std::vector<std::pair<double, int>> chopMarks; // position, note
     std::array<juce::uint32, 128> lastNoteOn {};
@@ -261,6 +284,8 @@ private:
     std::atomic<bool> fullLevel { false };
     HeritagePrinter heritagePrinter;
     MasterFx masterFx;
+    OutputRecorder recorder;
+    std::shared_ptr<const core::InstrumentSnapshot> lastSnapshot; // message thread copy for offline bounces
     std::array<float, 4> lastSavedFx {};
     juce::SmoothedValue<float> gainSmoother { 1.0f };
     double currentSampleRate = 48000.0;

@@ -109,13 +109,13 @@ ModelInfo info (HeritageModel m) noexcept
     {
         case HeritageModel::off:    return { "Off", "", "Clean playback" };
         case HeritageModel::h60:    return { "Heritage 60", "inspired by the Akai MPC60",
-                                             "40 kHz, 12 bit companded (curve not documented, our hypothesis)" };
+                                             "40 kHz, 12 bit companded, warm drive, soft top (estimates)" };
         case HeritageModel::h950:   return { "Heritage 950", "inspired by the Akai S950",
-                                             "Variable rate, 12 bit linear, steep input and output filters that follow the rate" };
+                                             "22.05 kHz, 12 bit, steep filters, dark resonant low-pass (estimates)" };
         case HeritageModel::h1200:  return { "Heritage 1200", "inspired by the E-mu SP-1200",
-                                             "26.04 kHz, 12 bit linear, drop-sample pitch, no reconstruction filter" };
+                                             "26.04 kHz, 12 bit, no anti-alias, drop-sample pitch, hot input" };
         case HeritageModel::h3000:  return { "Heritage 3000", "inspired by the Akai MPC3000",
-                                             "44.1 kHz, 16 bit linear, resonant low-pass" };
+                                             "44.1 kHz, 16 bit, the cleanest, gentle resonant low-pass" };
         case HeritageModel::custom: return { "Custom DNA", "", "Your own converter settings" };
     }
     return { "Off", "", "" };
@@ -130,27 +130,38 @@ HeritageDna preset (HeritageModel m) noexcept
     {
         case HeritageModel::off:
             break;
+        // Rates, bit depths and the companded 60 converter are from public sources (see
+        // docs/HERITAGE_RESEARCH.md). Drive, filter cutoffs and resonance are our estimates,
+        // chosen so that the four machines are clearly different: hot input saturation before
+        // the converter, the input anti-alias choice and the output filter are what public
+        // guides name as the audible character of these samplers. Not measured on hardware.
         case HeritageModel::h60:
             d.rate = 40000.0;                                  // documented
             d.bits = 12;
             d.quantizer = HeritageQuantizer::nonlinear;        // documented as nonlinear; curve = hypothesis
             d.inputFilter = HeritageInputFilter::ideal;        // estimate
             d.dac = HeritageDac::reconstruct;                  // estimate
-            d.outputFilterHz = 18000.0f;                       // documented 18 kHz response; filter shape estimated
+            d.driveDb = 6.0f;                                  // estimate: warm, punchy input stage
+            d.outputFilterHz = 15000.0f;                       // estimate (documented ~18 kHz response, analog stage softer)
+            d.outputResonance = 0.05f;
             break;
         case HeritageModel::h950:
-            d.rate = 32000.0;                                  // our default; the original is variable up to 48 kHz
+            d.rate = 22050.0;                                  // our default; the original is variable 7.5 to 48 kHz,
+                                                               // lower rates were common to save memory (estimate)
             d.bits = 12;
             d.inputFilter = HeritageInputFilter::butterworth;  // per an emulation vendor, not a primary source
             d.dac = HeritageDac::reconstruct;
-            d.outputFilterHz = 14400.0f;                       // 0.45 x rate, estimate
+            d.driveDb = 3.0f;                                  // estimate
+            d.outputFilterHz = 8500.0f;                        // estimate: the low-pass users single out as its sound
+            d.outputResonance = 0.2f;                         // estimate
             break;
         case HeritageModel::h1200:
         case HeritageModel::custom:
             d.rate = 26040.0;                                  // secondary sources
             d.bits = 12;
-            d.inputFilter = HeritageInputFilter::ideal;        // input filter not documented: estimate
+            d.inputFilter = HeritageInputFilter::none;         // estimate: no anti-alias, the gritty end of the range
             d.dac = HeritageDac::dropSample;                   // secondary sources and press
+            d.driveDb = 12.0f;                                 // estimate: hot input, as commonly used, as commonly used
             d.outputFilterHz = 0.0f;                           // like the unfiltered outputs
             break;
         case HeritageModel::h3000:
@@ -158,7 +169,9 @@ HeritageDna preset (HeritageModel m) noexcept
             d.bits = 16;
             d.inputFilter = HeritageInputFilter::ideal;
             d.dac = HeritageDac::reconstruct;
-            d.outputFilterHz = 0.0f;                           // resonant LPF exists per voice; off by default
+            d.driveDb = 0.0f;                                  // the cleanest of the four
+            d.outputFilterHz = 17000.0f;                       // estimate (a resonant LPF exists per voice)
+            d.outputResonance = 0.2f;
             break;
     }
 
@@ -209,9 +222,11 @@ Print render (const AudioAsset& source, SourceRange range, const HeritageDna& dn
     {
         const float* in = source.channel (ch) + range.start;
 
-        // Input stage: soft saturation (estimate of an analogue input driven hot).
+        // Input stage: soft saturation (estimate of an analogue input driven hot). Divided by the
+        // drive so that switching models does not change the level of quiet material: only the
+        // peaks get squashed, which is what the drive is for.
         for (size_t i = 0; i < stage.size(); ++i)
-            stage[i] = dna.driveDb > 0.0f ? std::tanh (drive * in[i]) : in[i];
+            stage[i] = dna.driveDb > 0.0f ? std::tanh (drive * in[i]) / drive : in[i]; // unity gain for quiet signals
 
         // Input filter at the source rate (Butterworth: 6th order at 0.45 x machine rate).
         if (dna.inputFilter == HeritageInputFilter::butterworth)

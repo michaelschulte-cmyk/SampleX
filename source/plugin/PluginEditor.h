@@ -4,6 +4,7 @@
 
 #include "ContextBar.h"
 #include "CuePanel.h"
+#include "ExportPanel.h"
 #include "FlipPanel.h"
 #include "LookAndFeel.h"
 #include "VintageBar.h"
@@ -29,7 +30,8 @@ class SampleXProcessor;
     app-wide preferences, not part of the project.
 
     Shortcuts (plug-in window focused; buttons are the fallback, hosts may keep keys):
-    C / Enter = add cue from selection, Delete / Backspace = delete selected cue,
+    Space = play the selected cue while held, or play / stop the whole sample when no cue is
+    selected. Enter = add cue from selection, Delete / Backspace = delete selected cue,
     L = lock/unlock, Left/Right = previous/next cue, Space = play the selected cue,
     Cmd/Ctrl+Z = undo, Shift+Cmd/Ctrl+Z or Cmd/Ctrl+Y = redo. */
 class SampleXEditor final : public juce::AudioProcessorEditor,
@@ -66,6 +68,8 @@ public:
     void toggleHeritage();
     [[nodiscard]] HeritagePanel& getHeritagePanel() noexcept { return heritagePanel; }
     [[nodiscard]] FlipPanel& getFlipPanel() noexcept { return flipPanel; }
+    [[nodiscard]] ExportPanel& getExportPanel() noexcept { return exportPanel; }
+    void toggleExport();
     [[nodiscard]] PadGrid& getPads() noexcept { return pads; }
     /** Updates every control from the processor (the timer does this on each revision). */
     void refreshControls();
@@ -101,13 +105,14 @@ private:
     ContextBar contextBar;
     VintageBar vintageBar;
     FlipPanel flipPanel;
+    ExportPanel exportPanel;
     SmartCutPanel smartCutPanel;
     HeritagePanel heritagePanel;
     PadGrid pads;
 
-    juce::TextButton loadButton { "Load" }, prevSourceButton { "<" }, nextSourceButton { ">" },
+    juce::TextButton playButton { "PLAY" }, loadButton { "Load" }, prevSourceButton { "<" }, nextSourceButton { ">" },
         relinkButton { "Relink..." }, addCueButton { "Add Cue" }, deleteButton { "Delete" }, lockButton { "Lock" },
-        undoButton { "Undo" }, redoButton { "Redo" }, chopButton { "Live Chop" }, smartCutButton { "SmartCut" }, heritageToolButton { "Heritage" },
+        undoButton { "Undo" }, redoButton { "Redo" }, chopButton { "Live Chop" }, smartCutButton { "SmartCut" }, heritageToolButton { "Heritage" }, exportToolButton { "EXPORT" },
         heritageButton { "Heritage" }, midnightButton { "Midnight" };
     juce::TextButton bankButtons[4], fullLevelButton { "FULL LEVEL" };
     juce::ComboBox sourceBox, keyModeBox, scaleBox;

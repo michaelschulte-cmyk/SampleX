@@ -31,6 +31,8 @@ target_sources(SampleX PRIVATE
     CuePanel.cpp
     SmartCutPanel.cpp
     FlipPanel.cpp
+    OutputRecorder.cpp
+    ExportPanel.cpp
     HeritagePrinter.cpp
     HeritagePanel.cpp
     MasterFx.cpp

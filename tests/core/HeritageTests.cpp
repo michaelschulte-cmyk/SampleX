@@ -4,6 +4,7 @@
 #include "samplex/core/Heritage.h"
 #include "samplex/core/VoiceEngine.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -147,6 +148,7 @@ TEST_CASE ("record stage: rate, length and record pitch", "[heritage]")
 {
     const auto src = makeSine (1000.0, 48000.0, 1.0);
     auto dna = heritage::preset (HeritageModel::h1200);
+    dna.driveDb = 0.0f;
 
     const auto p = heritage::render (*src, { 0, 48000 }, dna, AssetId { 99 });
     CHECK (p.asset->sampleRate() == 26040.0);
@@ -168,6 +170,7 @@ TEST_CASE ("input filter: ideal removes what would alias, none lets it alias", "
     const auto src = makeSine (15000.0, 48000.0, 1.0);
     auto dna = heritage::preset (HeritageModel::h1200);
     dna.bits = 16;
+    dna.driveDb = 0.0f;
 
     dna.inputFilter = HeritageInputFilter::ideal;
     const auto clean = heritage::render (*src, { 0, 48000 }, dna, AssetId { 99 });
@@ -188,6 +191,7 @@ TEST_CASE ("drive saturates: odd harmonics appear", "[heritage]")
 {
     const auto src = makeSine (1000.0, 48000.0, 0.5, 0.8f);
     auto dna = heritage::preset (HeritageModel::h3000);
+    dna.driveDb = 0.0f;
     const auto clean = heritage::render (*src, { 0, 24000 }, dna, AssetId { 99 });
     dna.driveDb = 12.0f;
     const auto driven = heritage::render (*src, { 0, 24000 }, dna, AssetId { 99 });
@@ -202,6 +206,7 @@ TEST_CASE ("DAC without reconstruction filter keeps images, reconstruct does not
     const auto src = makeSine (1000.0, 48000.0, 1.0);
     auto dna = heritage::preset (HeritageModel::h1200);
     dna.bits = 16;
+    dna.driveDb = 0.0f;
     const auto print = heritage::render (*src, { 0, 48000 }, dna, AssetId { 99 });
 
     const auto zoh = middle (playPrint (print, dna, 48000.0, 0.0f, 0.9), 48000.0);
@@ -221,6 +226,7 @@ TEST_CASE ("drop-sample transposition reads every second frame an octave up", "[
     const auto src = makeSine (1000.0, 48000.0, 1.0);
     auto dna = heritage::preset (HeritageModel::h1200);
     dna.bits = 16;
+    dna.driveDb = 0.0f;
     const auto print = heritage::render (*src, { 0, 48000 }, dna, AssetId { 99 });
     const auto out = playPrint (print, dna, 48000.0, 12.0f, 0.4);
     const auto mid = std::vector<float> (out.begin() + 2400, out.begin() + 2400 + 9600);
@@ -287,6 +293,62 @@ TEST_CASE ("print cursor is reported in source frames", "[heritage]")
             CHECK_THAT (cur.position, WithinAbs (4800.0, 2.0)); // 0.1 s into the source
         }
     CHECK (found);
+}
+
+TEST_CASE ("the four models sound measurably different", "[heritage]")
+{
+    // Three numbers per model, all measured on the played print at a 48 kHz host:
+    //  - top end: level of a quiet 10 kHz tone against 500 Hz (the output filter and converter rate decide it)
+    //  - grit: level of the 3rd harmonic of a loud 1 kHz tone (input drive and quantiser)
+    //  - alias: what a quiet 14 kHz tone leaves at its folded frequency (input filter and rate)
+    // This shows the models differ. It does not show that any of them sounds like the original.
+    struct Numbers { double top, grit, alias; };
+    auto measure = [] (HeritageModel m)
+    {
+        const auto dna = heritage::preset (m);
+        auto play = [&] (double freq, float amp)
+        {
+            const auto src = makeSine (freq, 48000.0, 1.0, amp);
+            const auto print = heritage::render (*src, { 0, 48000 }, dna, AssetId { 99 });
+            return middle (playPrint (print, dna, 48000.0, 0.0f, 0.9), 48000.0);
+        };
+        Numbers n;
+        const auto hi = play (10000.0, 0.1f);
+        const auto mid = play (500.0, 0.1f);
+        n.top = levelDb (hi, 10000.0, 48000.0) - levelDb (mid, 500.0, 48000.0);
+        const auto loud = play (1000.0, 0.7f);
+        n.grit = levelDb (loud, 3000.0, 48000.0) - levelDb (loud, 1000.0, 48000.0);
+        const auto air = play (14000.0, 0.1f);
+        const double folded = std::abs (dna.rate - 14000.0);
+        n.alias = folded < 23000.0 ? levelDb (air, folded, 48000.0) - levelDb (mid, 500.0, 48000.0) : -120.0;
+        std::printf ("%-6s top(10k) %6.1f dB  grit(H3) %6.1f dB  alias %6.1f dB\n",
+                     heritage::info (m).name, n.top, n.grit, n.alias);
+        return n;
+    };
+
+    const auto h60 = measure (HeritageModel::h60);
+    const auto h950 = measure (HeritageModel::h950);
+    const auto h1200 = measure (HeritageModel::h1200);
+    const auto h3000 = measure (HeritageModel::h3000);
+
+    // The character each preset is meant to have.
+    CHECK (h950.top < h60.top - 6.0);     // 950: the darkest
+    CHECK (h950.top < h3000.top - 6.0);
+    CHECK (h1200.alias > h60.alias + 20.0); // 1200: aliases, the others filter
+    CHECK (h1200.alias > h3000.alias + 20.0);
+    CHECK (h1200.grit > h3000.grit + 10.0); // 1200: the grittiest, 3000 the cleanest
+    CHECK (h60.grit > h3000.grit + 6.0);
+    CHECK (h3000.top > -3.0);              // 3000: full top end
+
+    // Every pair differs by at least 6 dB in one of the three numbers.
+    const Numbers all[] { h60, h950, h1200, h3000 };
+    for (int a = 0; a < 4; ++a)
+        for (int b = a + 1; b < 4; ++b)
+        {
+            const double d = std::max ({ std::abs (all[a].top - all[b].top), std::abs (all[a].grit - all[b].grit),
+                                         std::abs (all[a].alias - all[b].alias) });
+            CHECK (d >= 6.0);
+        }
 }
 
 TEST_CASE ("DNA is sanitised", "[heritage]")

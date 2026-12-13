@@ -1213,7 +1213,7 @@ TEST_CASE ("Flip turns a drum loop into a kit on the pads in one undo step", "[p
     p.loadFile (writeDrumLoop ("flip_loop.wav"));
     REQUIRE (waitForAsset (p) != nullptr);
 
-    // A cue already on pad 1 of bank A is replaced; a locked one only loses its note.
+    // A cue already on pad 1 of bank A is replaced; a locked one keeps pad 2.
     const auto old = p.addCue ({ 0, 1000 });
     REQUIRE (old);
     const auto locked = p.addCue ({ 2000, 3000 });
@@ -1233,20 +1233,23 @@ TEST_CASE ("Flip turns a drum loop into a kit on the pads in one undo step", "[p
     CHECK (std::abs (flip.getAnalysis()->bpm - 96.0) < 1.0);
 
     flip.setSeed (5);
-    flip.setAlgorithm (core::FlipAlgorithm::automatic);
+    flip.setAlgorithm (core::FlipAlgorithm::drumKit);
     const int made = flip.generate();
     INFO (flip.getSummary());
     CHECK (made >= 8);
 
     CHECK (p.getCues().find (*old) == nullptr);
     REQUIRE (p.getCues().find (*locked) != nullptr);
-    CHECK (p.getCues().find (*locked)->playback.midiNote == -1);
+    CHECK (p.getCues().find (*locked)->playback.midiNote == 37);
     CHECK (p.getCues().find (*locked)->locked);
+    for (const auto& c : p.getCues().cues())
+        if (c.id != *locked)
+            CHECK (c.playback.midiNote != 37);
 
     int kicks = 0, hats = 0;
     for (const auto& c : p.getCues().cues())
     {
-        if (c.playback.midiNote >= 36 && c.playback.midiNote < 40)
+        if (c.id != *locked && c.playback.midiNote >= 36 && c.playback.midiNote < 40)
         {
             CHECK (juce::String (c.name).startsWith ("KICK"));
             ++kicks;
@@ -1257,7 +1260,7 @@ TEST_CASE ("Flip turns a drum loop into a kit on the pads in one undo step", "[p
             ++hats;
         }
     }
-    CHECK (kicks >= 2);
+    CHECK (kicks >= 1); // pad 2 is locked; the loop has two different kicks
     CHECK (hats >= 2);
 
     // Pad 1 plays the kick.
@@ -1304,5 +1307,112 @@ TEST_CASE ("Flip turns a drum loop into a kit on the pads in one undo step", "[p
         juce::FileOutputStream stream (out);
         juce::PNGImageFormat().writeImageToStream (image, stream);
     }
+    p.releaseResources();
+}
+
+TEST_CASE ("whole sample plays, recordings and cue loops export for Suno", "[plugin][export][gui]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    SampleXProcessor p;
+    p.loadFile (writeDrumLoop ("export_loop.wav"));
+    REQUIRE (waitForAsset (p) != nullptr);
+    p.prepareToPlay (44100.0, 512);
+    juce::AudioBuffer<float> buffer (2, 512);
+    juce::MidiBuffer midi;
+
+    // Play the whole sample: sound until stopped or the end.
+    p.startPreview();
+    CHECK (p.isPreviewing());
+    float level = 0.0f;
+    for (int b = 0; b < 20; ++b)
+    {
+        buffer.clear();
+        p.processBlock (buffer, midi);
+        level = std::max (level, buffer.getMagnitude (0, 0, 512));
+    }
+    p.pollBackgroundWork();
+    CHECK (level > 0.05f);
+    CHECK (p.isPreviewing());
+    p.stopPreview();
+    CHECK_FALSE (p.isPreviewing());
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    auto* ed = dynamic_cast<SampleXEditor*> (editor.get());
+    REQUIRE (ed != nullptr);
+    editor->setSize (SampleXEditor::baseWidth, SampleXEditor::baseHeight);
+    auto& flip = ed->getFlipPanel();
+    flip.analyseSynchronously();
+    flip.setSeed (3);
+    flip.setAlgorithm (core::FlipAlgorithm::drumKit);
+    REQUIRE (flip.generate() >= 8);
+
+    // Record two seconds of pad playing.
+    REQUIRE (p.startRecording());
+    for (int b = 0; b < 172; ++b)
+    {
+        buffer.clear();
+        midi.clear();
+        if (b % 20 == 0)
+            midi.addEvent (juce::MidiMessage::noteOn (1, 36 + (b / 20) % 8, 1.0f), 0);
+        if (b % 20 == 10)
+            midi.addEvent (juce::MidiMessage::noteOff (1, 36 + (b / 20) % 8), 0);
+        p.processBlock (buffer, midi);
+    }
+    p.stopRecording();
+    CHECK (p.getRecorder().getFile().existsAsFile());
+    CHECK (p.getRecorder().droppedSamples() == 0);
+    CHECK (std::abs (p.getRecorder().secondsRecorded() - 172.0 * 512.0 / 44100.0) < 0.01);
+
+    auto& exp = ed->getExportPanel();
+    ed->toggleExport();
+    REQUIRE (exp.isOpen());
+    exp.setSource (ExportPanel::Source::recording);
+    const auto take = exp.exportNow();
+    INFO (exp.getStatus());
+    REQUIRE (take.existsAsFile());
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (take.createInputStream().release(), true));
+        REQUIRE (r != nullptr);
+        const double seconds = static_cast<double> (r->lengthInSamples) / r->sampleRate;
+        CHECK (seconds >= 6.0);   // a short take is repeated up to Suno's minimum
+        CHECK (seconds <= 60.0);
+        CHECK (r->bitsPerSample == 24);
+        CHECK (r->numChannels == 2);
+    }
+
+    // The selected cue, rendered as a loop.
+    for (const auto& c : p.getCues().cues())
+        if (c.playback.midiNote == 36)
+            p.selectCue (c.id);
+    exp.setSource (ExportPanel::Source::cueLoop);
+    const auto loop = exp.exportNow();
+    INFO (exp.getStatus());
+    REQUIRE (loop.existsAsFile());
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (loop.createInputStream().release(), true));
+        REQUIRE (r != nullptr);
+        const double seconds = static_cast<double> (r->lengthInSamples) / r->sampleRate;
+        CHECK (seconds >= 6.0);
+        CHECK (seconds <= 9.0);
+        juce::AudioBuffer<float> audio (2, static_cast<int> (r->lengthInSamples));
+        r->read (&audio, 0, audio.getNumSamples(), 0, true, true);
+        CHECK (audio.getMagnitude (0, 0, audio.getNumSamples()) > 0.85f); // normalised to -1 dBFS
+    }
+
+    ed->refreshControls();
+    auto image = editor->createComponentSnapshot (editor->getLocalBounds());
+    if (auto outPath = juce::SystemStats::getEnvironmentVariable ("SAMPLEX_SNAPSHOT", {}); outPath.isNotEmpty())
+    {
+        juce::File out (outPath.replace (".png", "-export.png"));
+        out.deleteFile();
+        juce::FileOutputStream stream (out);
+        juce::PNGImageFormat().writeImageToStream (image, stream);
+    }
+
+    take.deleteFile();
+    loop.deleteFile();
+    p.getRecorder().getFile().deleteFile();
     p.releaseResources();
 }

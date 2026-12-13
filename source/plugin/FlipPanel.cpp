@@ -5,12 +5,6 @@
 namespace samplex
 {
 
-namespace
-{
-    const core::FlipAlgorithm algorithms[] = { core::FlipAlgorithm::automatic, core::FlipAlgorithm::drumKit,
-                                               core::FlipAlgorithm::melodicChop, core::FlipAlgorithm::reorder };
-}
-
 FlipPanel::FlipPanel (SampleXProcessor& p) : processor (p)
 {
     seed = static_cast<std::uint32_t> (juce::Random::getSystemRandom().nextInt()) | 1u;
@@ -23,24 +17,21 @@ FlipPanel::FlipPanel (SampleXProcessor& p) : processor (p)
     generateButton.onClick = [this] { generate(); };
     addAndMakeVisible (generateButton);
 
-    const char* tips[] = {
-        "Drum loops become a drum kit, everything else a melodic chop.",
-        "Kicks on pads 1-4, snares/claps on 5-8, hi-hats on 9-12 (they choke each other), percussion on 13-16.",
-        "Musical phrases on the beat grid, the strongest parts of the sample, in time order.",
-        "The whole sample in equal beat slices, shuffled across the pads.",
-    };
-    for (int i = 0; i < 4; ++i)
-    {
-        auto* b = algoButtons.add (new juce::ToggleButton (core::flipAlgorithmName (algorithms[i])));
-        b->setRadioGroupId (0x5f11);
-        b->setTooltip (tips[i]);
-        b->setWantsKeyboardFocus (false);
-        b->setColour (juce::ToggleButton::textColourId, theme::textOnDark);
-        b->setColour (juce::ToggleButton::tickColourId, theme::ledAmber);
-        b->onClick = [this] { repaint(); };
-        addAndMakeVisible (b);
-    }
-    algoButtons[0]->setToggleState (true, juce::dontSendNotification);
+    for (int i = 0; i < core::numFlipAlgorithms; ++i)
+        styleBox.addItem (core::flipAlgorithmName (static_cast<core::FlipAlgorithm> (i)), i + 1);
+    styleBox.setSelectedId (1, juce::dontSendNotification);
+    styleBox.setWantsKeyboardFocus (false);
+    styleBox.setTooltip ("Auto: a fitting style, different on every click.\n"
+                         "Drum kit: kicks pads 1-4, snares 5-8, hi-hats 9-12 (choke), percussion 13-16.\n"
+                         "Melodic chop: musical phrases from the whole sample.\n"
+                         "Chop & re-order: equal beat slices, shuffled.\n"
+                         "Stabs: short hits for punchy chords and stabs.\n"
+                         "Key chops: one phrase on the scale of the key, play a melody (pad 8 = original).\n"
+                         "Stutter: micro chops for rolls and fills.\n"
+                         "Rearrange & reverse: eighth-note slices, new order, some backwards.\n"
+                         "Pitched up / down: sped-up soul or slowed, darker chops.");
+    styleBox.onChange = [this] { repaint(); };
+    addAndMakeVisible (styleBox);
 
     for (auto* s : { &density, &variation })
     {
@@ -85,16 +76,13 @@ FlipPanel::~FlipPanel()
 
 void FlipPanel::setAlgorithm (core::FlipAlgorithm a)
 {
-    for (int i = 0; i < 4; ++i)
-        algoButtons[i]->setToggleState (algorithms[i] == a, juce::dontSendNotification);
+    styleBox.setSelectedId (static_cast<int> (a) + 1, juce::dontSendNotification);
 }
 
 core::FlipSettings FlipPanel::settings() const
 {
     core::FlipSettings s;
-    for (int i = 0; i < 4; ++i)
-        if (algoButtons[i]->getToggleState())
-            s.algorithm = algorithms[i];
+    s.algorithm = static_cast<core::FlipAlgorithm> (juce::jlimit (0, core::numFlipAlgorithms - 1, styleBox.getSelectedId() - 1));
     s.density = static_cast<float> (density.getValue() / 100.0);
     s.variation = static_cast<float> (variation.getValue() / 100.0);
     s.seed = seed;
@@ -208,7 +196,7 @@ int FlipPanel::generate()
     const auto flip = core::generateFlip (*analysedAsset, *analysis, settings());
     const int bank = getBank ? getBank() : 0;
     const int made = processor.applyFlip (flip, bank);
-    summary = juce::String (flip.summary) + " -> " + juce::String (made) + " pads, bank " + juce::String::charToString (static_cast<juce::juce_wchar> ('A' + bank));
+    summary = juce::String (flip.summary) + ". " + juce::String (made) + " pads, bank " + juce::String::charToString (static_cast<juce::juce_wchar> ('A' + bank));
     seed = core::FlipRandom (seed).next(); // next click, next variation
     repaint();
     return made;
@@ -250,7 +238,7 @@ void FlipPanel::paint (juce::Graphics& g)
 
     g.setFont (theme::label (12.0f));
     g.setColour (theme::textOnDarkMuted);
-    g.drawText ("ALGORITHM", algoLabel, juce::Justification::centredLeft);
+    g.drawText ("STYLE", algoLabel, juce::Justification::centredLeft);
     g.drawText ("DENSITY", densityLabel, juce::Justification::centredLeft);
     g.drawText ("VARIATION", variationLabel, juce::Justification::centredLeft);
     g.setColour (theme::textOnDark);
@@ -288,11 +276,8 @@ void FlipPanel::resized()
     r.removeFromTop (6);
 
     algoLabel = r.removeFromTop (16);
-    auto grid = r.removeFromTop (44);
-    const int half = grid.getWidth() / 2;
-    for (int i = 0; i < 4; ++i)
-        algoButtons[i]->setBounds (grid.getX() + (i % 2) * half, grid.getY() + (i / 2) * 22, half, 22);
-    r.removeFromTop (4);
+    styleBox.setBounds (r.removeFromTop (26));
+    r.removeFromTop (8);
 
     densityLabel = r.removeFromTop (15);
     density.setBounds (r.removeFromTop (18));

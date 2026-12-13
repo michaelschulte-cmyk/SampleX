@@ -53,7 +53,7 @@ private:
 
     juce::TextButton generateButton { "GENERATE FLIP" }, smartCutButton { "Auto-Chop..." },
                      doubleTempo { "x2" }, halfTempo { "/2" };
-    juce::OwnedArray<juce::ToggleButton> algoButtons;
+    juce::ComboBox styleBox;
     juce::Slider density { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox },
                  variation { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
 

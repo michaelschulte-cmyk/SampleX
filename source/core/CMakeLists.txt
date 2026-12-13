@@ -7,7 +7,8 @@ add_library(samplex_core STATIC
     src/SmartCut.cpp
     src/Heritage.cpp
     src/Analysis.cpp
-    src/Flip.cpp)
+    src/Flip.cpp
+    src/ExportPrep.cpp)
 
 add_library(samplex::core ALIAS samplex_core)
 

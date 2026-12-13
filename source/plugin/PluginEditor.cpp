@@ -28,7 +28,7 @@ namespace
 }
 
 SampleXEditor::SampleXEditor (SampleXProcessor& p)
-    : AudioProcessorEditor (p), processor (p), waveform (p), cuePanel (p), contextBar (p), vintageBar (p), flipPanel (p),
+    : AudioProcessorEditor (p), processor (p), waveform (p), cuePanel (p), contextBar (p), vintageBar (p), flipPanel (p), exportPanel (p, flipPanel),
       smartCutPanel (p, waveform), heritagePanel (p), pads (p)
 {
     theme::apply (preferences().getIntValue ("edition", 0) == 1 ? theme::Edition::midnight : theme::Edition::heritage);
@@ -43,17 +43,36 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
         content.addAndMakeVisible (c);
     content.addChildComponent (smartCutPanel);
     content.addChildComponent (heritagePanel);
+    content.addChildComponent (exportPanel);
 
-    for (auto* b : { &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton, &deleteButton,
-                     &lockButton, &undoButton, &redoButton, &chopButton, &smartCutButton, &heritageToolButton, &heritageButton, &midnightButton })
+    for (auto* b : { &playButton, &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton, &deleteButton,
+                     &lockButton, &undoButton, &redoButton, &chopButton, &smartCutButton, &heritageToolButton, &exportToolButton, &heritageButton, &midnightButton })
     {
         b->setWantsKeyboardFocus (false);
         content.addAndMakeVisible (*b);
     }
 
-    for (auto* b : { &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton, &deleteButton,
+    for (auto* b : { &playButton, &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton, &deleteButton,
                      &lockButton, &undoButton, &redoButton, &chopButton, &smartCutButton, &heritageToolButton })
         darkKey (*b);
+
+    exportToolButton.setTooltip ("Record what you play or render a cue, and export a WAV for Suno (or any DAW).");
+    exportToolButton.setColour (juce::TextButton::buttonColourId, theme::brandCopper);
+    exportToolButton.onClick = [this] { toggleExport(); };
+    exportPanel.onClosed = [this]
+    {
+        exportToolButton.setToggleState (false, juce::dontSendNotification);
+        overlayChanged();
+    };
+
+    playButton.setTooltip ("Plays the whole sample from the start; click again to stop (space bar when no cue is selected).");
+    playButton.onClick = [this]
+    {
+        if (processor.isPreviewing())
+            processor.stopPreview();
+        else
+            processor.startPreview();
+    };
 
     loadButton.setButtonText ("LOAD");
     relinkButton.setButtonText ("RELINK");
@@ -331,23 +350,27 @@ void SampleXEditor::layoutContent()
 
         toolbarArea = w.removeFromTop (28);
         auto t = toolbarArea;
+        playButton.setBounds (t.removeFromLeft (70));
+        t.removeFromLeft (10);
         for (auto* b : { &addCueButton, &deleteButton, &lockButton })
         {
-            b->setBounds (t.removeFromLeft (76));
+            b->setBounds (t.removeFromLeft (70));
             t.removeFromLeft (4);
         }
         t.removeFromLeft (8);
         for (auto* b : { &undoButton, &redoButton })
         {
-            b->setBounds (t.removeFromLeft (62));
+            b->setBounds (t.removeFromLeft (56));
             t.removeFromLeft (4);
         }
         t.removeFromLeft (8);
-        chopButton.setBounds (t.removeFromLeft (112));
+        chopButton.setBounds (t.removeFromLeft (96));
         t.removeFromLeft (4);
-        smartCutButton.setBounds (t.removeFromLeft (92));
+        smartCutButton.setBounds (t.removeFromLeft (84));
         t.removeFromLeft (4);
-        heritageToolButton.setBounds (t.removeFromLeft (92));
+        heritageToolButton.setBounds (t.removeFromLeft (84));
+        t.removeFromLeft (4);
+        exportToolButton.setBounds (t.removeFromLeft (80));
 
         // Zoom buttons of the waveform live in the toolbar, right-aligned.
         const auto zoom = waveform.getZoomButtons(); // + - Sel Fit, placed from the right
@@ -370,9 +393,10 @@ void SampleXEditor::layoutContent()
 
         // SmartCut and the Heritage details open over the lower part of the panel; the
         // waveform shrinks so the cut preview stays visible.
-        overlayArea = juce::Rectangle<int> (waveArea.getX(), wavePanel.getBottom() - 10 - 150, waveArea.getRight() - waveArea.getX(), 150);
+        overlayArea = juce::Rectangle<int> (waveArea.getX(), wavePanel.getBottom() - 10 - 176, waveArea.getRight() - waveArea.getX(), 176);
         smartCutPanel.setBounds (overlayArea);
         heritagePanel.setBounds (overlayArea);
+        exportPanel.setBounds (overlayArea);
         overlayChanged();
     }
 
@@ -428,7 +452,7 @@ void SampleXEditor::layoutContent()
 
 void SampleXEditor::overlayChanged()
 {
-    const bool overlay = smartCutPanel.isOpen() || heritagePanel.isOpen();
+    const bool overlay = smartCutPanel.isOpen() || heritagePanel.isOpen() || exportPanel.isOpen();
     auto w = waveArea;
     if (overlay)
         w.setBottom (overlayArea.getY() - 8);
@@ -672,6 +696,20 @@ bool SampleXEditor::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    if (key == juce::KeyPress::escapeKey && exportPanel.isOpen())
+    {
+        exportPanel.close();
+        return true;
+    }
+
+    if (key == juce::KeyPress::escapeKey)
+    {
+        // Nothing open: deselect, so the space bar plays the whole sample.
+        processor.stopPreview();
+        processor.selectCue ({});
+        return true;
+    }
+
     if (! cmd && key == juce::KeyPress::returnKey)
     {
         if (smartCutPanel.isOpen() && key == juce::KeyPress::returnKey)
@@ -692,6 +730,15 @@ bool SampleXEditor::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
     {
         selectNeighbourCue (key == juce::KeyPress::leftKey ? -1 : 1);
+        return true;
+    }
+
+    if (key == juce::KeyPress::spaceKey && processor.getCues().find (processor.getSelectedCue()) == nullptr)
+    {
+        if (processor.isPreviewing())
+            processor.stopPreview();
+        else
+            processor.startPreview();
         return true;
     }
 
@@ -755,6 +802,7 @@ void SampleXEditor::toggleSmartCut()
     }
 
     heritagePanel.close();
+    exportPanel.close();
     smartCutButton.setToggleState (true, juce::dontSendNotification);
     smartCutPanel.open();
     overlayChanged();
@@ -810,9 +858,25 @@ void SampleXEditor::toggleHeritage()
     }
 
     smartCutPanel.close();
+    exportPanel.close();
     heritageToolButton.setToggleState (true, juce::dontSendNotification);
     vintageBar.setDnaOpen (true);
     heritagePanel.open();
+    overlayChanged();
+}
+
+void SampleXEditor::toggleExport()
+{
+    if (exportPanel.isOpen())
+    {
+        exportPanel.close();
+        return;
+    }
+
+    smartCutPanel.close();
+    heritagePanel.close();
+    exportToolButton.setToggleState (true, juce::dontSendNotification);
+    exportPanel.open();
     overlayChanged();
 }
 
@@ -871,6 +935,8 @@ void SampleXEditor::refreshControls()
     keyModeBox.setSelectedId (static_cast<int> (processor.getKeyMode()) + 1, juce::dontSendNotification);
     layerButton.setToggleState (processor.getLayerOnCollision(), juce::dontSendNotification);
     chopButton.setToggleState (processor.isLiveChopping(), juce::dontSendNotification);
+    playButton.setToggleState (processor.isPreviewing(), juce::dontSendNotification);
+    playButton.setButtonText (processor.isPreviewing() ? "STOP" : "PLAY");
     chopButton.setButtonText (processor.isLiveChopping() ? "Stop Chop (" + juce::String (processor.getNumChopMarks()) + ")" : "Live Chop");
     heritageButton.setToggleState (theme::current() == theme::Edition::heritage, juce::dontSendNotification);
     midnightButton.setToggleState (theme::current() == theme::Edition::midnight, juce::dontSendNotification);
