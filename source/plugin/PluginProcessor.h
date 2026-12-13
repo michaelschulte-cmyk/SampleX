@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "HeritagePrinter.h"
+#include "MediaPrinter.h"
 #include "MasterFx.h"
 #include "OutputRecorder.h"
 #include "SourceManager.h"
@@ -83,17 +84,41 @@ public:
         end are heard immediately but committed once, at the end. */
     void beginCueEditGesture();
     void endCueEditGesture();
+    /** Batch edit: the same change on several cues (locked ones skipped), one undo step
+        (or part of the running gesture). Returns how many changed. */
+    int applyToCues (const std::vector<core::CueId>& ids, const std::function<void (core::CuePlayback&)>& change);
 
     // Mapping (Phase 6, message thread) ----------------------------------------------
     /** Maps a note to a cue (one undo step). With "replace" collision handling, other
         unlocked cues on that note lose it; with "layer" they keep it and play together. */
     bool assignNote (core::CueId id, int note);
+    // Pads (message thread, one undo step each) -------------------------------------------
+    /** Swaps everything mapped to two notes (locked cues stay where they are). */
+    bool swapPads (int noteA, int noteB);
+    /** Copies the cue(s) of one pad to another as new, independent cues (same settings). With
+        replace collision handling the target pad's unlocked cues give up their note. */
+    bool duplicatePad (int fromNote, int toNote);
+    /** Audio dropped on a pad: loads the file as a new source; once it is decoded, the whole
+        file becomes a cue on that note (Hold mode). */
+    void loadFileToPad (const juce::File& file, int note);
+
     /** Method C: a dragged waveform selection becomes a cue on the pad's note. */
-    std::optional<core::CueId> addCueOnNote (core::SourceRange range, int note);
+    std::optional<core::CueId> addCueOnNote (core::SourceRange range, int note, int midiChannel = 0);
 
     /** Methods A and B: the next incoming note (MIDI or pad) is mapped to this cue and not
         played. An invalid id disarms. */
     void armLearn (core::CueId id);
+
+    /** Hold. Press. Play.: while the waveform is held, the next note (MIDI or pad) creates a
+        cue over this range on that note (and MIDI channel), is consumed, and the cue plays
+        from the next press. An empty range disarms. */
+    void armCreate (core::SourceRange range);
+    [[nodiscard]] bool isCreateArmed() const noexcept { return pendingCreate.has_value(); }
+    /** The cue the last hold-and-press made (cleared by the GUI once shown). */
+    [[nodiscard]] core::CueId takeCreatedByHold() noexcept { return std::exchange (createdByHold, core::CueId {}); }
+    /** What the last mapping did, including notes taken from other cues (never silent).
+        With the time (ms counter) it was set. */
+    [[nodiscard]] std::pair<juce::String, juce::uint32> getMappingMessage() const { return { mappingMessage, mappingMessageTime }; }
     [[nodiscard]] core::CueId getLearnTarget() const noexcept { return learnTarget; }
 
     /** Method D: plays the active source from the start; every note pressed meanwhile marks
@@ -120,7 +145,12 @@ public:
     /** Renders the cue offline exactly as it sounds (pitch, Heritage, global pitch, master
         effects and output level), repeated until at least `seconds`. Empty if not playable.
         Loop modes are held for `seconds`. */
-    [[nodiscard]] juce::AudioBuffer<float> bounceCue (core::CueId id, double seconds, double& sampleRate) const;
+    [[nodiscard]] juce::AudioBuffer<float> bounceCue (core::CueId id, double seconds, double& sampleRate, bool repeat = true) const;
+
+    /** RESAMPLE: renders the cue as it sounds (one pass; loops held for one cycle of their
+        length) into a 24-bit WAV in the export folder's "Resampled" folder and loads it as a
+        new source. The original stays. Returns the file (non-existent on failure). */
+    juce::File resampleCue (core::CueId id);
 
     // SmartCut (Phase 9, message thread) ---------------------------------------------
     enum class SmartCutMode { transients, equal, beats };
@@ -156,6 +186,20 @@ public:
         then skips (lock what you like, generate again for the rest). The flip's
         cues are new cues of the active source. Returns how many were made. */
     int applyFlip (const core::FlipResult& flip, int bank = 0);
+
+    // Source DNA (virtual recording medium, before Heritage) ---------------------------
+    /** One medium for all sources. Rendered offline per source; until the print is ready the
+        original plays. Part of the project, one undo-free setting like the master effects. */
+    void setMediaDna (const core::MediaDna& dna);
+    [[nodiscard]] const core::MediaDna& getMediaDna() const noexcept { return mediaDna; }
+    /** A/B: true plays the original sources (the medium stays selected). Not saved. */
+    void setMediaCompare (bool playOriginal);
+    [[nodiscard]] bool getMediaCompare() const noexcept { return mediaCompare; }
+    [[nodiscard]] bool isMediaRendering() const noexcept { return mediaPrinter.isBusy(); }
+
+    /** Sampling machine for every unlocked cue of the active source, one undo step.
+        Returns how many cues changed. */
+    int setHeritageForAll (core::HeritageModel model);
 
     // Heritage (Phase 10) ---------------------------------------------------------
     /** True while the cue's print (record stage) is being rendered; it plays dry meanwhile. */
@@ -243,6 +287,7 @@ private:
         int note = 0;
         float velocity = 0.0f;
         double chopPosition = -1.0; // exact source position of the chop voice at the note
+        int channel = 0;            // MIDI channel 1..16, 0 = SampleX's own pads and keys
     };
 
     static constexpr int internalChannel = 0;  // never used by incoming MIDI
@@ -282,7 +327,16 @@ private:
     std::atomic<int> soundingVoices { 0 };
     std::atomic<double> hostTempo { 0.0 };
     std::atomic<bool> fullLevel { false };
+    std::optional<core::SourceRange> pendingCreate;
+    std::vector<std::pair<core::AssetId, int>> pendingPadLoads;
+    juce::String mappingMessage;
+    juce::uint32 mappingMessageTime = 0;
+    void reportMapping (core::CueId id, int note, int taken);
+    core::CueId createdByHold;
     HeritagePrinter heritagePrinter;
+    MediaPrinter mediaPrinter;
+    core::MediaDna mediaDna;
+    bool mediaCompare = false;
     MasterFx masterFx;
     OutputRecorder recorder;
     std::shared_ptr<const core::InstrumentSnapshot> lastSnapshot; // message thread copy for offline bounces

@@ -20,7 +20,9 @@ namespace ids
         timeMode ("timeMode"), stretch ("stretch"), syncBeats ("syncBeats"),
         heritage ("Heritage"), hModel ("model"), hRate ("rate"), hBits ("bits"), hQuant ("quantizer"),
         hInput ("inputFilter"), hDac ("dac"), hFilter ("filterHz"), hReso ("resonance"), hDrive ("driveDb"),
-        hRecPitch ("recordSemitones");
+        hRecPitch ("recordSemitones"),
+        media ("SourceDna"), mType ("type"), mCharacter ("character"), mNoise ("noise"), mDrive ("driveDb"),
+        mWow ("wow"), mWear ("wear"), mSpeed ("tapeSpeed"), mSeed ("seed"), mMatch ("levelMatch");
 }
 
 namespace
@@ -165,6 +167,20 @@ juce::ValueTree toValueTree (const ProjectState& state)
     root.setProperty (ids::fxFilter, state.fxFilter, nullptr);
     root.setProperty (ids::fxSpace, state.fxSpace, nullptr);
 
+    {
+        juce::ValueTree m (ids::media);
+        m.setProperty (ids::mType, static_cast<int> (state.media.type), nullptr);
+        m.setProperty (ids::mCharacter, state.media.character, nullptr);
+        m.setProperty (ids::mNoise, state.media.noise, nullptr);
+        m.setProperty (ids::mDrive, state.media.driveDb, nullptr);
+        m.setProperty (ids::mWow, state.media.wow, nullptr);
+        m.setProperty (ids::mWear, state.media.wear, nullptr);
+        m.setProperty (ids::mSpeed, state.media.tapeSpeed, nullptr);
+        m.setProperty (ids::mSeed, static_cast<juce::int64> (state.media.seed), nullptr);
+        m.setProperty (ids::mMatch, state.media.levelMatch, nullptr);
+        root.appendChild (m, nullptr);
+    }
+
     juce::ValueTree sources (ids::sources);
 
     for (const auto& s : state.sources)
@@ -295,6 +311,22 @@ std::optional<ProjectState> fromValueTree (const juce::ValueTree& root)
         state.fxCrush = unit (ids::fxCrush, 0.0f);
         state.fxFilter = unit (ids::fxFilter, -1.0f);
         state.fxSpace = unit (ids::fxSpace, 0.0f);
+
+        if (const auto m = root.getChildWithName (ids::media); m.isValid())
+        {
+            core::MediaDna d;
+            d.type = static_cast<core::MediaType> (juce::jlimit<juce::int64> (0, 255, readInt64 (m, ids::mType, 0)));
+            d.character = readFloat (m, ids::mCharacter, d.character);
+            d.noise = readFloat (m, ids::mNoise, d.noise);
+            d.driveDb = readFloat (m, ids::mDrive, d.driveDb);
+            d.wow = readFloat (m, ids::mWow, d.wow);
+            d.wear = readFloat (m, ids::mWear, d.wear);
+            d.tapeSpeed = static_cast<int> (juce::jlimit<juce::int64> (0, 2, readInt64 (m, ids::mSpeed, 1)));
+            d.seed = static_cast<std::uint32_t> (readInt64 (m, ids::mSeed, 1) & 0xffffffff);
+            d.levelMatch = static_cast<bool> (m.getProperty (ids::mMatch, true));
+            d.sanitise();
+            state.media = d;
+        }
 
         if (const core::CueId chromatic { readId (root, ids::chromaticCue) }; state.cues.find (chromatic) != nullptr)
             state.chromaticCue = chromatic;

@@ -1297,6 +1297,7 @@ TEST_CASE ("Flip turns a drum loop into a kit on the pads in one undo step", "[p
         if (c.playback.midiNote == 40)
             p.selectCue (c.id);
     ed->refreshControls();
+    ed->toggleFlip();
     auto image = editor->createComponentSnapshot (editor->getLocalBounds());
     CHECK (image.isValid());
 
@@ -1415,4 +1416,244 @@ TEST_CASE ("whole sample plays, recordings and cue loops export for Suno", "[plu
     loop.deleteFile();
     p.getRecorder().getFile().deleteFile();
     p.releaseResources();
+}
+
+
+TEST_CASE ("Source DNA, hold-press-play mapping and resampling", "[plugin][sourcedna][gui]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    SampleXProcessor p;
+    p.loadFile (writeDrumLoop ("dna_loop.wav"));
+    REQUIRE (waitForAsset (p) != nullptr);
+    p.prepareToPlay (44100.0, 512);
+    juce::AudioBuffer<float> buffer (2, 512);
+    juce::MidiBuffer midi;
+
+    auto previewRms = [&]
+    {
+        p.startPreview();
+        double sum = 0.0;
+        for (int b = 0; b < 120; ++b)
+        {
+            buffer.clear();
+            p.processBlock (buffer, midi);
+            for (int i = 0; i < 512; ++i)
+                sum += static_cast<double> (buffer.getSample (0, i)) * buffer.getSample (0, i);
+        }
+        p.stopPreview();
+        buffer.clear();
+        p.processBlock (buffer, midi);
+        p.pollBackgroundWork();
+        return 10.0 * std::log10 (sum / (120.0 * 512.0) + 1e-20);
+    };
+
+    const double clean = previewRms();
+
+    core::MediaDna dna;
+    dna.type = core::MediaType::cassette;
+    dna.noise = 0.3f;
+    p.setMediaDna (dna);
+    for (int i = 0; i < 400 && p.isMediaRendering(); ++i)
+    {
+        juce::Thread::sleep (10);
+        p.pollBackgroundWork();
+    }
+    p.pollBackgroundWork();
+    REQUIRE_FALSE (p.isMediaRendering());
+    const double tape = previewRms();
+    p.setMediaCompare (true);
+    const double ab = previewRms();
+    p.setMediaCompare (false);
+    INFO ("clean " << clean << " dB, cassette " << tape << " dB, A/B " << ab << " dB");
+    CHECK (std::abs (tape - clean) < 1.5); // level matched
+    CHECK (std::abs (ab - clean) < 0.01);  // A/B plays the original
+
+    // Saved with the project.
+    {
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        SampleXProcessor restored;
+        restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+        restored.pollBackgroundWork();
+        CHECK (restored.getMediaDna().type == core::MediaType::cassette);
+        CHECK (std::abs (restored.getMediaDna().noise - 0.3f) < 1e-6f);
+    }
+
+    // Hold. Press. Play.: the next note (here MIDI channel 3) makes the cue and is consumed.
+    for (int b = 0; b < 40; ++b) // let the preview's release end
+    {
+        buffer.clear();
+        p.processBlock (buffer, midi);
+    }
+    p.armCreate ({ 4410, 22050 });
+    REQUIRE (p.isCreateArmed());
+    buffer.clear();
+    midi.clear();
+    midi.addEvent (juce::MidiMessage::noteOn (3, 50, 1.0f), 0);
+    p.processBlock (buffer, midi);
+    CHECK (buffer.getMagnitude (0, 0, 512) < 1e-6f); // consumed, not played
+    midi.clear();
+    midi.addEvent (juce::MidiMessage::noteOff (3, 50), 0);
+    p.processBlock (buffer, midi);
+    p.pollBackgroundWork();
+    CHECK_FALSE (p.isCreateArmed());
+    const core::Cue* made = nullptr;
+    for (const auto& c : p.getCues().cues())
+        if (c.playback.midiNote == 50)
+            made = &c;
+    REQUIRE (made != nullptr);
+    CHECK (made->playback.midiChannel == 3);
+    CHECK (made->range.start == 4410);
+    CHECK (made->range.end == 22050);
+    CHECK (made->playback.mode == core::PlayMode::gate);
+    CHECK (p.getMappingMessage().first.contains ("note 50"));
+    const auto madeId = made->id;
+
+    // The next press plays it.
+    float level = 0.0f;
+    midi.clear();
+    midi.addEvent (juce::MidiMessage::noteOn (3, 50, 1.0f), 0);
+    for (int b = 0; b < 10; ++b)
+    {
+        buffer.clear();
+        p.processBlock (buffer, midi);
+        midi.clear();
+        level = std::max (level, buffer.getMagnitude (0, 0, 512));
+    }
+    CHECK (level > 0.01f);
+    midi.addEvent (juce::MidiMessage::noteOff (3, 50), 0);
+    p.processBlock (buffer, midi);
+    midi.clear();
+
+    // Mapping a used note is reported, never silent.
+    p.armCreate ({ 30000, 40000 });
+    midi.addEvent (juce::MidiMessage::noteOn (3, 50, 1.0f), 0);
+    p.processBlock (buffer, midi);
+    midi.clear();
+    p.pollBackgroundWork();
+    CHECK (p.getMappingMessage().first.contains ("Taken from 1 other cue"));
+    CHECK (p.undo());
+    CHECK (p.getCues().find (madeId)->playback.midiNote == 50);
+
+    // RESAMPLE: the cue as it sounds becomes a new sample; the original stays.
+    const auto before = p.getSources().slots().size();
+    const auto file = p.resampleCue (madeId);
+    REQUIRE (file.existsAsFile());
+    CHECK (p.getSources().slots().size() == before + 1);
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (file.createInputStream().release(), true));
+        REQUIRE (r != nullptr);
+        const double seconds = static_cast<double> (r->lengthInSamples) / r->sampleRate;
+        CHECK (seconds > 0.35);  // the 0.4 s region plus release
+        CHECK (seconds < 0.6);
+    }
+
+    // Panels for review.
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    auto* ed = dynamic_cast<SampleXEditor*> (editor.get());
+    REQUIRE (ed != nullptr);
+    editor->setSize (SampleXEditor::baseWidth, SampleXEditor::baseHeight);
+    p.setActiveSource (p.getSources().slots().front()->ref.id);
+    p.selectCue (madeId);
+    ed->refreshControls();
+    ed->toggleSourceDna();
+    REQUIRE (ed->getSourceDnaPanel().isOpen());
+    auto shot = [&] (const char* suffix)
+    {
+        ed->refreshControls();
+        auto image = editor->createComponentSnapshot (editor->getLocalBounds());
+        CHECK (image.isValid());
+        if (auto outPath = juce::SystemStats::getEnvironmentVariable ("SAMPLEX_SNAPSHOT", {}); outPath.isNotEmpty())
+        {
+            juce::File out (outPath.replace (".png", suffix));
+            out.deleteFile();
+            juce::FileOutputStream stream (out);
+            juce::PNGImageFormat().writeImageToStream (image, stream);
+        }
+    };
+    shot ("-sourcedna.png");
+    ed->getSourceDnaPanel().close();
+    ed->toggleMore();
+    shot ("-more.png");
+    ed->toggleFx();
+    shot ("-fx.png");
+
+    file.deleteFile();
+    p.releaseResources();
+}
+
+TEST_CASE ("pads swap, duplicate, take dropped audio and batch edit", "[plugin][pads]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    SampleXProcessor p;
+    p.loadFile (writeDrumLoop ("pads_loop.wav"));
+    REQUIRE (waitForAsset (p) != nullptr);
+
+    const auto a = p.addCueOnNote ({ 0, 10000 }, 36);
+    const auto b = p.addCueOnNote ({ 20000, 30000 }, 37);
+    REQUIRE (a.has_value());
+    REQUIRE (b.has_value());
+    auto noteOf = [&] (core::CueId id) { return p.getCues().find (id)->playback.midiNote; };
+
+    // Swap: one undo step, both directions.
+    REQUIRE (p.swapPads (36, 37));
+    CHECK (noteOf (*a) == 37);
+    CHECK (noteOf (*b) == 36);
+    REQUIRE (p.undo());
+    CHECK (noteOf (*a) == 36);
+    CHECK (noteOf (*b) == 37);
+
+    // Swap onto an empty pad moves the cue.
+    REQUIRE (p.swapPads (36, 40));
+    CHECK (noteOf (*a) == 40);
+    REQUIRE (p.undo());
+
+    // Duplicate onto an occupied pad: new cue with the same range and settings, the old one is
+    // never lost silently (it is unmapped with a message, and undo brings it back).
+    const auto before = p.getCues().size();
+    REQUIRE (p.duplicatePad (36, 37));
+    CHECK (p.getCues().size() == before + 1);
+    const auto copy = p.getSelectedCue();
+    REQUIRE (copy != *a);
+    CHECK (p.getCues().find (copy)->range == p.getCues().find (*a)->range);
+    CHECK (noteOf (copy) == 37);
+    CHECK (noteOf (*a) == 36);
+    CHECK (noteOf (*b) == -1);
+    CHECK (p.getMappingMessage().first.contains ("Taken from 1 other cue"));
+    REQUIRE (p.undo());
+    CHECK (p.getCues().size() == before);
+    CHECK (noteOf (*b) == 37);
+
+    // Batch edit: one undo step, locked cues stay as they are.
+    const auto c = p.addCueOnNote ({ 40000, 50000 }, 38);
+    REQUIRE (c.has_value());
+    REQUIRE (p.toggleCueLock (*c));
+    CHECK (p.applyToCues ({ *a, *b, *c }, [] (core::CuePlayback& pb) { pb.gainDb = -6.0f; }) == 2);
+    CHECK (std::abs (p.getCues().find (*a)->playback.gainDb - (-6.0f)) < 1e-4f);
+    CHECK (std::abs (p.getCues().find (*b)->playback.gainDb - (-6.0f)) < 1e-4f);
+    CHECK (std::abs (p.getCues().find (*c)->playback.gainDb - (0.0f)) < 1e-4f);
+    REQUIRE (p.undo());
+    CHECK (std::abs (p.getCues().find (*a)->playback.gainDb - (0.0f)) < 1e-4f);
+    CHECK (std::abs (p.getCues().find (*b)->playback.gainDb - (0.0f)) < 1e-4f);
+
+    // Audio dropped on a pad: the whole file lands on that note once decoded.
+    const auto file = writeDrumLoop ("pads_drop.wav");
+    const auto sourcesBefore = p.getSources().slots().size();
+    p.loadFileToPad (file, 45);
+    CHECK (p.getSources().slots().size() == sourcesBefore + 1);
+    bool mapped = false;
+    for (int i = 0; i < 500 && ! mapped; ++i)
+    {
+        juce::Thread::sleep (10);
+        p.pollBackgroundWork();
+        for (const auto& cue : p.getCues().cues())
+            if (cue.playback.midiNote == 45)
+            {
+                mapped = true;
+                CHECK (cue.range.start == 0);
+                CHECK (cue.range.end == p.getSources().slots().back()->asset->lengthInFrames());
+            }
+    }
+    CHECK (mapped);
 }

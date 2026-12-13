@@ -15,12 +15,16 @@ class SampleXProcessor;
     - Click a pad: plays its note (velocity from the click height) and selects its cue.
     - Drag a waveform selection onto a pad: new cue on that note (Method C).
     - Drag a cue bar onto a pad: maps the cue to that note.
+    - Drag a pad onto another pad: swaps them; with Alt (Option) held at the drop: copies.
+    - Drop an audio file on a pad: loads it and maps the whole file to that pad.
+    - Shift-click pads: multi-selection for batch edits (the cue controls' SELECTED scope).
     - Pads light up on incoming MIDI notes.
     - Computer keyboard: every pad has a key (default 1-4 / Q-R / A-F / Z-V, laid out like the
       pads, Z = pad 1). Right-click a pad to assign another key. Keys play the current bank. */
 class PadGrid final : public juce::Component,
                       public juce::SettableTooltipClient,
-                      public juce::DragAndDropTarget
+                      public juce::DragAndDropTarget,
+                      public juce::FileDragAndDropTarget
 {
 public:
     explicit PadGrid (SampleXProcessor&);
@@ -32,6 +36,17 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragMove (const juce::StringArray&, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+
+    /** Notes of the multi-selected pads (Shift-click), across banks. */
+    [[nodiscard]] const std::vector<int>& getSelectedNotes() const noexcept { return selectedNotes; }
+    void clearSelectedNotes() { selectedNotes.clear(); repaint(); }
+    std::function<void()> onSelectionChanged;
 
     bool isInterestedInDragSource (const SourceDetails&) override;
     void itemDragEnter (const SourceDetails&) override;
@@ -76,6 +91,8 @@ private:
     KeyMap keys = defaultKeys();
     std::array<int, 16> keyHeldNote {};   // note started by the key of each pad, -1 = none
     int assigningPad = -1;
+    std::vector<int> selectedNotes;
+    bool dragStarted = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PadGrid)
 };

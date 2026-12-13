@@ -5,6 +5,7 @@
 #include "SourceManager.h"
 #include "samplex/core/Cue.h"
 #include "samplex/core/VoiceEngine.h"
+#include "samplex/core/SourceDna.h"
 
 namespace samplex
 {
@@ -24,6 +25,7 @@ struct ProjectState
     float globalPitch = 0.0f;      // semitones, whole instrument (v5)
     float globalFine = 0.0f;       // cents (v5)
     float fxTape = 0.0f, fxCrush = 0.0f, fxFilter = 0.0f, fxSpace = 0.0f; // master effects (v5)
+    core::MediaDna media;          // Source DNA (v5, optional child; absent = Clean)
 };
 
 /** Versioned, validating (de)serialisation of ProjectState.

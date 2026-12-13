@@ -245,6 +245,49 @@ void CuePanel::paint (juce::Graphics& g)
 
 void CuePanel::resized()
 {
+    if (getWidth() > 480)
+    {
+        // Wide (MORE overlay): knobs in one row, then start/end and switches, then the boxes.
+        auto r = getLocalBounds();
+        r.removeFromTop (26);
+        headerArea = r.removeFromTop (22);
+        r.removeFromTop (6);
+        auto knobs = r.removeFromTop (50);
+        const int kw = knobs.getWidth() / 4;
+        for (auto* k : { &gain, &pan, &velocity, &xfade })
+        {
+            auto c = knobs.removeFromLeft (kw);
+            k->slider.setBounds (c.removeFromLeft (50));
+            k->textArea = c.withTrimmedLeft (6);
+        }
+        r.removeFromTop (4);
+        auto row = r.removeFromTop (34);
+        startArea = row.removeFromLeft (kw).withTrimmedLeft (4);
+        endArea = row.removeFromLeft (kw).withTrimmedLeft (4);
+        auto toggles = row.reduced (0, 5);
+        const int tw = toggles.getWidth() / 3;
+        reverseButton.setBounds (toggles.removeFromLeft (tw));
+        monoButton.setBounds (toggles.removeFromLeft (tw));
+        chromaticButton.setBounds (toggles);
+        r.removeFromTop (4);
+
+        auto boxes = [&] (std::initializer_list<juce::Component*> comps)
+        {
+            r.removeFromTop (15);
+            auto line = r.removeFromTop (26);
+            const int w = (line.getWidth() - 8 * 3) / 4;
+            for (auto* c : comps)
+            {
+                c->setBounds (line.removeFromLeft (w));
+                line.removeFromLeft (8);
+            }
+            r.removeFromTop (3);
+        };
+        boxes ({ &modeBox, &loopBox, &noteBox, &learnButton });
+        boxes ({ &channelBox, &chokeBox });
+        return;
+    }
+
     auto r = getLocalBounds();
     r.removeFromTop (26);
     headerArea = r.removeFromTop (22);

@@ -135,7 +135,8 @@ void ContextBar::paint (juce::Graphics& g)
         if (! comp->isVisible())
             continue;
         g.setColour (theme::textOnDarkMuted.withAlpha (comp->isEnabled() ? 1.0f : 0.55f));
-        g.drawText (text.toUpperCase(), comp->getBounds().withY (0).withHeight (18), text.length() == 1 ? juce::Justification::centred : juce::Justification::centredLeft);
+        const auto b = comp->getBounds();
+        g.drawText (text.toUpperCase(), b.withY (b.getY() >= 60 ? b.getY() - 18 : 0).withHeight (18), text.length() == 1 ? juce::Justification::centred : juce::Justification::centredLeft);
     }
 
     if (processor.getCues().find (shownCue) == nullptr)
@@ -162,7 +163,15 @@ void ContextBar::resized()
     beats.setBounds (length.getBounds());
     row.removeFromLeft (16);
 
-    // ADSR knobs, labels above (drawn in paint).
+    // ADSR knobs, labels above (drawn in paint). Narrow (MORE overlay): a second row.
+    if (getHeight() >= 140)
+    {
+        auto knobs = getLocalBounds().withTrimmedTop (78).withHeight (juce::jmin (64, getHeight() - 78));
+        const int w = juce::jmin (90, knobs.getWidth() / 4);
+        for (auto* k : { &attack, &decay, &sustain, &release })
+            k->setBounds (knobs.removeFromLeft (w).reduced (8, 0));
+        return;
+    }
     auto knobs = getLocalBounds().withLeft (row.getX());
     const int w = juce::jmin (52, knobs.getWidth() / 4);
     for (auto* k : { &attack, &decay, &sustain, &release })

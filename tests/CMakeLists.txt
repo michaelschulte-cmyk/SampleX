@@ -12,7 +12,8 @@ add_executable(samplex_core_tests
     core/SmartCutTests.cpp
     core/HeritageTests.cpp
     core/AnalysisTests.cpp
-    core/ExportTests.cpp)
+    core/ExportTests.cpp
+    core/SourceDnaTests.cpp)
 
 target_link_libraries(samplex_core_tests PRIVATE samplex::core Catch2::Catch2WithMain)
 

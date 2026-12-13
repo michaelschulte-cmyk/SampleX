@@ -28,7 +28,7 @@ namespace
 }
 
 SampleXEditor::SampleXEditor (SampleXProcessor& p)
-    : AudioProcessorEditor (p), processor (p), waveform (p), cuePanel (p), contextBar (p), vintageBar (p), flipPanel (p), exportPanel (p, flipPanel),
+    : AudioProcessorEditor (p), processor (p), waveform (p), cuePanel (p), contextBar (p), cueStrip (p), sourceDnaPanel (p), flipPanel (p), exportPanel (p, flipPanel),
       smartCutPanel (p, waveform), heritagePanel (p), pads (p)
 {
     theme::apply (preferences().getIntValue ("edition", 0) == 1 ? theme::Edition::midnight : theme::Edition::heritage);
@@ -37,27 +37,81 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
     tooltips.setLookAndFeel (&lookAndFeel);
 
     addAndMakeVisible (content);
-    for (auto* c : { static_cast<juce::Component*> (&waveform), static_cast<juce::Component*> (&cuePanel),
-                     static_cast<juce::Component*> (&contextBar), static_cast<juce::Component*> (&vintageBar),
-                     static_cast<juce::Component*> (&flipPanel), static_cast<juce::Component*> (&pads) })
+    for (auto* c : { static_cast<juce::Component*> (&waveform), static_cast<juce::Component*> (&cueStrip),
+                     static_cast<juce::Component*> (&pads) })
         content.addAndMakeVisible (c);
-    content.addChildComponent (smartCutPanel);
-    content.addChildComponent (heritagePanel);
-    content.addChildComponent (exportPanel);
+    for (auto* c : { static_cast<juce::Component*> (&smartCutPanel), static_cast<juce::Component*> (&heritagePanel),
+                     static_cast<juce::Component*> (&exportPanel), static_cast<juce::Component*> (&sourceDnaPanel),
+                     static_cast<juce::Component*> (&flipPanel), static_cast<juce::Component*> (&cuePanel),
+                     static_cast<juce::Component*> (&contextBar) })
+        content.addChildComponent (c);
 
-    for (auto* b : { &playButton, &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton, &deleteButton,
-                     &lockButton, &undoButton, &redoButton, &chopButton, &smartCutButton, &heritageToolButton, &exportToolButton, &heritageButton, &midnightButton })
+    for (auto* b : { &playButton, &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton,
+                     &undoButton, &redoButton, &chopButton, &smartCutButton, &heritageToolButton, &exportToolButton, &heritageButton, &midnightButton,
+                     &flipButton, &resampleButton, &inputButton, &abButton, &fxButton })
     {
         b->setWantsKeyboardFocus (false);
         content.addAndMakeVisible (*b);
     }
+    // Delete and lock live in the cue controls now; the buttons stay for the keyboard paths.
+    content.addChildComponent (deleteButton);
+    content.addChildComponent (lockButton);
+    closeMoreButton.setWantsKeyboardFocus (false);
+    content.addChildComponent (closeMoreButton);
+    closeMoreButton.onClick = [this] { toggleMore(); };
 
     for (auto* b : { &playButton, &loadButton, &prevSourceButton, &nextSourceButton, &relinkButton, &addCueButton, &deleteButton,
-                     &lockButton, &undoButton, &redoButton, &chopButton, &smartCutButton, &heritageToolButton })
+                     &lockButton, &chopButton, &smartCutButton, &heritageToolButton, &resampleButton, &inputButton, &closeMoreButton })
         darkKey (*b);
 
+    addCueButton.setButtonText ("SET CUE");
+    addCueButton.setTooltip ("Turns the selection into a cue on the next free pad (Enter). Or hold the waveform and press a key or pad.");
+    chopButton.setButtonText ("LIVE CHOP");
+    smartCutButton.setButtonText ("AUTO CHOP");
+    heritageToolButton.setButtonText ("HERITAGE");
+    flipButton.setColour (juce::TextButton::buttonColourId, theme::brandCopper);
+    flipButton.setTooltip ("Sample Flip: rule-based analysis of the whole sample (tempo, key, hits) and a new flip on the pads. "
+                           "No trained model is involved.");
+    flipButton.onClick = [this] { toggleFlip(); };
+    resampleButton.setTooltip ("Renders the selected cue as it sounds (pitch, speed, medium, machine, effects) into a new sample. "
+                               "The original stays.");
+    resampleButton.onClick = [this] { resampleSelectedCue(); };
+
+    inputButton.setTooltip ("Source DNA: the recording medium the sample came from (Clean, Vinyl, Reel, Cassette). Opens the panel.");
+    inputButton.onClick = [this] { toggleSourceDna(); };
+    sourceDnaPanel.onClosed = [this] { inputButton.setToggleState (false, juce::dontSendNotification); overlayChanged(); };
+    abButton.setClickingTogglesState (true);
+    abButton.setTooltip ("A/B: hold the comparison on to hear the original sample without its Source DNA (level matched).");
+    abButton.onClick = [this] { processor.setMediaCompare (abButton.getToggleState()); };
+    fxButton.setTooltip ("Output effects (tape, crush, filter, space), master volume and global pitch.");
+    fxButton.onClick = [this] { toggleFx(); };
+    cueStrip.onMore = [this] { toggleMore(); };
+    cueStrip.getSelectedNotes = [this] { return pads.getSelectedNotes(); };
+    pads.onSelectionChanged = [this] { cueStrip.repaint(); };
+
+    snapBox.addItemList ({ "SNAP: OFF", "SNAP: TRANSIENT", "SNAP: BEAT", "SNAP: ZERO" }, 1);
+    snapBox.setSelectedId (2, juce::dontSendNotification);
+    snapBox.setTooltip ("Cue edges and selections snap to hits, beats or zero crossings. Hold Cmd/Ctrl while dragging to bypass.");
+    snapBox.onChange = [this] { waveform.setSnapMode (static_cast<WaveformView::Snap> (snapBox.getSelectedId() - 1)); };
+    snapBox.setWantsKeyboardFocus (false);
+    content.addAndMakeVisible (snapBox);
+
+    holdBox.addItemList ({ "HOLD: TO NEXT HIT", "HOLD: 1 BEAT", "HOLD: 1 BAR", "HOLD: 0.5 S" }, 1);
+    holdBox.setSelectedId (preferences().getIntValue ("holdLength", 0) + 1, juce::dontSendNotification);
+    waveform.setHoldLength (static_cast<WaveformView::HoldLength> (holdBox.getSelectedId() - 1));
+    holdBox.setTooltip ("Hold. Press. Play.: hold the mouse in the waveform and press a key, pad or MIDI note. "
+                        "A cue starts there with this length (or the range you drag) and plays from the next press.");
+    holdBox.onChange = [this]
+    {
+        waveform.setHoldLength (static_cast<WaveformView::HoldLength> (holdBox.getSelectedId() - 1));
+        preferences().setValue ("holdLength", holdBox.getSelectedId() - 1);
+        preferences().saveIfNeeded();
+    };
+    holdBox.setWantsKeyboardFocus (false);
+    content.addAndMakeVisible (holdBox);
+
     exportToolButton.setTooltip ("Record what you play or render a cue, and export a WAV for Suno (or any DAW).");
-    exportToolButton.setColour (juce::TextButton::buttonColourId, theme::brandCopper);
+    darkKey (exportToolButton);
     exportToolButton.onClick = [this] { toggleExport(); };
     exportPanel.onClosed = [this]
     {
@@ -125,10 +179,8 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
     heritagePanel.onClosed = [this]
     {
         heritageToolButton.setToggleState (false, juce::dontSendNotification);
-        vintageBar.setDnaOpen (false);
         overlayChanged();
     };
-    vintageBar.onOpenDna = [this] { toggleHeritage(); };
 
     flipPanel.getBank = [this] { return pads.getBank(); };
     flipPanel.onOpenSmartCut = [this] { if (! smartCutPanel.isOpen()) toggleSmartCut(); };
@@ -170,7 +222,7 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
 
     layerButton.setTooltip ("Off: mapping a key that is already used moves it to the new cue. On: both cues play together.");
     layerButton.setWantsKeyboardFocus (false);
-    content.addAndMakeVisible (layerButton);
+    content.addChildComponent (layerButton);
 
     const char* bankNames[] = { "A", "B", "C", "D" };
     for (int b = 0; b < 4; ++b)
@@ -212,7 +264,7 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
         k.attachment = std::make_unique<juce::SliderParameterAttachment> (*param, k.slider);
         k.slider.setDoubleClickReturnValue (true, def);
         k.slider.onValueChange = [this, &k] { content.repaint (k.textArea); };
-        content.addAndMakeVisible (k.slider);
+        content.addChildComponent (k.slider);
     };
     setupFx (tapeKnob, processor.fxTape, "TAPE", "SATURATION", "Soft tape-style saturation on the sum (0 = off).", 0.0);
     setupFx (crushKnob, processor.fxCrush, "BIT", "CRUSH", "Bit depth and sample-rate reduction on the sum (0 = off).", 0.0);
@@ -226,7 +278,7 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
         k->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 74, 16);
         k->setColour (juce::Slider::textBoxTextColourId, theme::textGraphite);
         k->setWantsKeyboardFocus (false);
-        content.addAndMakeVisible (*k);
+        content.addChildComponent (*k);
     }
     pitchAttachment = std::make_unique<juce::SliderParameterAttachment> (*processor.globalPitch, globalPitchKnob);
     fineAttachment = std::make_unique<juce::SliderParameterAttachment> (*processor.globalFine, globalFineKnob);
@@ -251,8 +303,7 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
     content.setBounds (0, 0, baseWidth, baseHeight);
     layoutContent();
 
-    // 1280 x 960 is tall for laptop screens: start at 85 % until the user picks a size.
-    const auto scale = static_cast<float> (preferences().getDoubleValue ("uiScale", 0.85));
+    const auto scale = static_cast<float> (preferences().getDoubleValue ("uiScale", 0.9));
     setSize (juce::roundToInt (baseWidth * juce::jlimit (0.6f, 2.0f, scale)), juce::roundToInt (baseHeight * juce::jlimit (0.6f, 2.0f, scale)));
     sendLookAndFeelChange(); // children created before the look-and-feel was set pick it up now
     refreshControls();
@@ -306,73 +357,55 @@ void SampleXEditor::layoutContent()
     constexpr int margin = 14;
     const auto full = juce::Rectangle<int> (0, 0, baseWidth, baseHeight);
 
-    // Header ---------------------------------------------------------------------------
-    headerArea = full.withHeight (86).reduced (margin, 6);
+    // Header (low): wordmark, sample display, sample input, edit and view controls. ---------
+    headerArea = full.withHeight (66).reduced (margin, 6);
     {
         auto h = headerArea;
-        wordmarkArea = h.removeFromLeft (420);
-        tabsArea = h.removeFromRight (330);
-        displayArea = h.withSizeKeepingCentre (juce::jmin (440, h.getWidth() - 20), 66);
+        wordmarkArea = h.removeFromLeft (250);
+        h.removeFromLeft (10);
+        displayArea = h.removeFromLeft (440);
+        h.removeFromLeft (14);
+        inputArea = h.removeFromLeft (210);
+        h.removeFromLeft (14);
+        tabsArea = h;
 
-        auto d = displayArea.reduced (12, 7);
-        auto top = d.removeFromTop (28);
-        top.removeFromLeft (64); // "SAMPLE:" label
-        nextSourceButton.setBounds (top.removeFromRight (26));
+        auto d = displayArea.reduced (12, 6);
+        auto top = d.removeFromTop (24);
+        loadButton.setBounds (top.removeFromRight (64));
+        top.removeFromRight (6);
+        nextSourceButton.setBounds (top.removeFromRight (24));
         top.removeFromRight (2);
-        prevSourceButton.setBounds (top.removeFromRight (26));
+        prevSourceButton.setBounds (top.removeFromRight (24));
         top.removeFromRight (6);
         sourceBox.setBounds (top);
-        d.removeFromTop (5);
-        auto bottom = d.removeFromTop (22);
-        loadButton.setBounds (bottom.removeFromRight (64));
-        bottom.removeFromRight (6);
-        relinkButton.setBounds (bottom.removeFromRight (72));
+        relinkButton.setBounds (d.withTrimmedTop (4).removeFromRight (72));
 
-        auto t = tabsArea.withTrimmedTop (2);
-        auto tabs = t.removeFromTop (28);
-        scaleBox.setBounds (tabs.removeFromRight (78));
-        tabs.removeFromRight (8);
-        midnightButton.setBounds (tabs.removeFromRight (104));
-        tabs.removeFromRight (4);
-        heritageButton.setBounds (tabs.removeFromRight (104));
-        statusRow = t.withTrimmedTop (8).withHeight (20);
+        inputButton.setBounds (inputArea.reduced (10, 6).withTrimmedTop (16));
+
+        auto t = tabsArea;
+        auto row1 = t.removeFromTop (26);
+        scaleBox.setBounds (row1.removeFromRight (72));
+        row1.removeFromRight (6);
+        abButton.setBounds (row1.removeFromRight (48));
+        row1.removeFromRight (10);
+        redoButton.setBounds (row1.removeFromRight (48));
+        row1.removeFromRight (4);
+        undoButton.setBounds (row1.removeFromRight (48));
+        t.removeFromTop (4);
+        auto row2 = t.removeFromTop (22);
+        midnightButton.setBounds (row2.removeFromRight (88));
+        row2.removeFromRight (4);
+        heritageButton.setBounds (row2.removeFromRight (88));
     }
 
-    // Dark panel -----------------------------------------------------------------------
-    wavePanel = juce::Rectangle<int> (margin, 94, baseWidth - 2 * margin, 370);
+    // Dark waveform panel, about 54 % of the height. --------------------------------------
+    wavePanel = juce::Rectangle<int> (margin, 72, baseWidth - 2 * margin, 448);
     {
         auto w = wavePanel.reduced (12, 10);
-        auto bottomRow = w.removeFromBottom (82);
-        w.removeFromBottom (10);
-
-        flipArea = w.removeFromRight (250);
-        w.removeFromRight (12);
-
         toolbarArea = w.removeFromTop (28);
         auto t = toolbarArea;
-        playButton.setBounds (t.removeFromLeft (70));
-        t.removeFromLeft (10);
-        for (auto* b : { &addCueButton, &deleteButton, &lockButton })
-        {
-            b->setBounds (t.removeFromLeft (70));
-            t.removeFromLeft (4);
-        }
-        t.removeFromLeft (8);
-        for (auto* b : { &undoButton, &redoButton })
-        {
-            b->setBounds (t.removeFromLeft (56));
-            t.removeFromLeft (4);
-        }
-        t.removeFromLeft (8);
-        chopButton.setBounds (t.removeFromLeft (96));
-        t.removeFromLeft (4);
-        smartCutButton.setBounds (t.removeFromLeft (84));
-        t.removeFromLeft (4);
-        heritageToolButton.setBounds (t.removeFromLeft (84));
-        t.removeFromLeft (4);
-        exportToolButton.setBounds (t.removeFromLeft (80));
+        playButton.setBounds (t.removeFromLeft (78));
 
-        // Zoom buttons of the waveform live in the toolbar, right-aligned.
         const auto zoom = waveform.getZoomButtons(); // + - Sel Fit, placed from the right
         for (size_t i = 0; i < zoom.size(); ++i)
         {
@@ -380,86 +413,194 @@ void SampleXEditor::layoutContent()
             zoom[i]->setBounds (t.removeFromRight (i < 2 ? 30 : 44));
             t.removeFromRight (4);
         }
-
+        t.removeFromRight (8);
+        snapBox.setBounds (t.removeFromRight (170));
+        t.removeFromRight (6);
+        holdBox.setBounds (t.removeFromRight (180));
         w.removeFromTop (6);
+
+        actionRow = w.removeFromBottom (32);
+        w.removeFromBottom (4);
+        infoRow = w.removeFromBottom (20);
+        w.removeFromBottom (2);
         waveArea = w;
+
+        auto a = actionRow;
+        juce::Button* actions[] = { &addCueButton, &chopButton, &smartCutButton, &flipButton, &heritageToolButton, &exportToolButton, &resampleButton };
+        const int gap = 10;
+        const int aw = (a.getWidth() - gap * 6) / 7;
+        for (auto* b : actions)
+        {
+            b->setBounds (a.removeFromLeft (aw));
+            a.removeFromLeft (gap);
+        }
+
+        flipArea = waveArea.withLeft (waveArea.getRight() - 270);
         flipPanel.setBounds (flipArea);
 
-        vintageArea = bottomRow.removeFromLeft (540);
-        bottomRow.removeFromLeft (12);
-        contextArea = bottomRow;
-        vintageBar.setBounds (vintageArea.reduced (12, 0).withTrimmedTop (24).withTrimmedBottom (6));
-        contextBar.setBounds (contextArea.reduced (12, 0).withTrimmedTop (22).withTrimmedBottom (4));
-
-        // SmartCut and the Heritage details open over the lower part of the panel; the
-        // waveform shrinks so the cut preview stays visible.
-        overlayArea = juce::Rectangle<int> (waveArea.getX(), wavePanel.getBottom() - 10 - 176, waveArea.getRight() - waveArea.getX(), 176);
+        // SmartCut, Heritage, Export and Source DNA open over the lower part of the waveform;
+        // the waveform shrinks so what they change stays visible.
+        overlayArea = waveArea.withTop (waveArea.getBottom() - 176);
         smartCutPanel.setBounds (overlayArea);
         heritagePanel.setBounds (overlayArea);
         exportPanel.setBounds (overlayArea);
-        overlayChanged();
+        sourceDnaPanel.setBounds (overlayArea);
     }
 
-    // Performance zone -------------------------------------------------------------------
-    perfArea = juce::Rectangle<int> (margin, wavePanel.getBottom() + 14, baseWidth - 2 * margin, 360);
+    // Bottom zone: bank row and pads, compact cue controls. ---------------------------------
+    perfArea = juce::Rectangle<int> (margin, wavePanel.getBottom() + 10, baseWidth - 2 * margin, 258);
     {
-        auto p = perfArea.reduced (6, 4);
-        bankArea = p.removeFromLeft (204);
-        p.removeFromLeft (22);
-        paramArea = p.removeFromRight (300);
-        p.removeFromRight (22);
-        padArea = p;
-        pads.setBounds (padArea);
-        cuePanel.setBounds (paramArea);
+        auto p = perfArea;
+        auto left = p.removeFromLeft (540);
+        p.removeFromLeft (16);
+        paramArea = p;
+        cueStrip.setBounds (paramArea.reduced (2));
 
+        bankArea = left.removeFromTop (30);
         auto b = bankArea;
-        b.removeFromTop (24);
-        auto row = b.removeFromTop (32);
-        const int w = row.getWidth() / 4;
+        b.removeFromLeft (58); // "BANK"
         for (auto& button : bankButtons)
-            button.setBounds (row.removeFromLeft (w).reduced (3, 0));
-        b.removeFromTop (14);
-        fullLevelButton.setBounds (b.removeFromTop (40).reduced (3, 0));
-        b.removeFromTop (14);
-        keyModeBox.setBounds (b.removeFromTop (28).reduced (3, 0));
-        b.removeFromTop (4);
-        layerButton.setBounds (b.removeFromTop (24).reduced (3, 0));
-        b.removeFromTop (14);
-        globalArea = b;
-        b.removeFromTop (22);
-        const int kw = b.getWidth() / 2;
-        globalPitchKnob.setBounds (b.removeFromLeft (kw).withSizeKeepingCentre (90, juce::jmin (b.getHeight(), 112)));
-        globalFineKnob.setBounds (b.withSizeKeepingCentre (90, juce::jmin (b.getHeight(), 112)));
-    }
+        {
+            button.setBounds (b.removeFromLeft (40).reduced (0, 1));
+            b.removeFromLeft (4);
+        }
+        keyModeBox.setBounds (b.removeFromRight (132).reduced (0, 2));
+        b.removeFromRight (6);
+        fullLevelButton.setBounds (b.removeFromRight (104).reduced (0, 1));
+        left.removeFromTop (6);
+        padArea = left;
+        pads.setBounds (padArea);
 
-    // Master effects row ---------------------------------------------------------------
-    fxArea = juce::Rectangle<int> (0, perfArea.getBottom() + 10, baseWidth, 80);
-    {
-        auto f = fxArea.reduced (margin + 14, 10);
-        meterArea = f.removeFromRight (40).reduced (4, 2);
-        f.removeFromRight (16);
-        const int cell = f.getWidth() / 5;
+        // MORE: every cue setting, over the bottom zone (dark: pitch/time/envelope; ivory: the rest).
+        moreArea = perfArea;
+        auto m = moreArea.reduced (8);
+        moreDarkArea = m.removeFromLeft (560);
+        auto dark = moreDarkArea.reduced (12, 10);
+        contextBar.setBounds (dark.removeFromTop (146));
+        dark.removeFromTop (8);
+        layerButton.setBounds (dark.removeFromTop (24).removeFromLeft (220));
+        closeMoreButton.setBounds (dark.removeFromBottom (28).removeFromRight (110));
+        m.removeFromLeft (16);
+        cuePanel.setBounds (m);
+
+        // FX: over the cue controls, pads stay playable.
+        fxArea = paramArea;
+        auto f = fxArea.reduced (14, 12);
+        f.removeFromTop (24);
+        meterArea = f.removeFromRight (34).reduced (2, 4);
+        f.removeFromRight (12);
+        auto knobs = f.removeFromTop (110);
+        const int cell = knobs.getWidth() / 5;
         for (auto* k : fxKnobs())
         {
-            auto c = f.removeFromLeft (cell);
-            k->slider.setBounds (c.removeFromLeft (60).withSizeKeepingCentre (58, 58));
-            k->textArea = c.withTrimmedLeft (10);
+            auto c = knobs.removeFromLeft (cell);
+            k->slider.setBounds (c.removeFromTop (64).withSizeKeepingCentre (60, 60));
+            k->textArea = c;
         }
+        f.removeFromTop (6);
+        globalTextArea = f.removeFromLeft (150);
+        const int kw = 110;
+        globalPitchKnob.setBounds (f.removeFromLeft (kw).withSizeKeepingCentre (90, juce::jmin (f.getHeight(), 96)));
+        globalFineKnob.setBounds (f.removeFromLeft (kw).withSizeKeepingCentre (90, juce::jmin (f.getHeight(), 96)));
     }
 
-    footerArea = juce::Rectangle<int> (margin + 6, fxArea.getBottom() + 2, baseWidth - 2 * (margin + 6), baseHeight - fxArea.getBottom() - 4);
+    // Status bar: measured values, hints, FX. --------------------------------------------
+    footerArea = juce::Rectangle<int> (margin, perfArea.getBottom() + 8, baseWidth - 2 * margin, baseHeight - perfArea.getBottom() - 14);
+    fxButton.setBounds (footerArea.withLeft (footerArea.getRight() - 210).withWidth (60).reduced (0, 2));
+
+    overlayChanged();
 }
 
 void SampleXEditor::overlayChanged()
 {
-    const bool overlay = smartCutPanel.isOpen() || heritagePanel.isOpen() || exportPanel.isOpen();
+    const bool overlay = smartCutPanel.isOpen() || heritagePanel.isOpen() || exportPanel.isOpen() || sourceDnaPanel.isOpen();
     auto w = waveArea;
     if (overlay)
         w.setBottom (overlayArea.getY() - 8);
+    if (flipOpen)
+        w.setRight (flipArea.getX() - 10);
     waveform.setBounds (w);
-    vintageBar.setVisible (! overlay);
-    contextBar.setVisible (! overlay);
+    flipPanel.setVisible (flipOpen);
+
+    pads.setVisible (! moreOpen);
+    for (auto& b : bankButtons)
+        b.setVisible (! moreOpen);
+    keyModeBox.setVisible (! moreOpen);
+    fullLevelButton.setVisible (! moreOpen);
+    cueStrip.setVisible (! moreOpen && ! fxOpen);
+    for (auto* c : { static_cast<juce::Component*> (&cuePanel), static_cast<juce::Component*> (&contextBar),
+                     static_cast<juce::Component*> (&layerButton), static_cast<juce::Component*> (&closeMoreButton) })
+        c->setVisible (moreOpen);
+
+    const bool fxShown = fxOpen && ! moreOpen;
+    for (auto* k : fxKnobs())
+        k->slider.setVisible (fxShown);
+    globalPitchKnob.setVisible (fxShown);
+    globalFineKnob.setVisible (fxShown);
+
+    flipButton.setToggleState (flipOpen, juce::dontSendNotification);
+    fxButton.setToggleState (fxOpen, juce::dontSendNotification);
+    cueStrip.setMoreOpen (moreOpen);
     content.repaint();
+}
+
+void SampleXEditor::closeWaveOverlays (juce::Component* keep)
+{
+    if (keep != &smartCutPanel) smartCutPanel.close();
+    if (keep != &heritagePanel) heritagePanel.close();
+    if (keep != &exportPanel) exportPanel.close();
+    if (keep != &sourceDnaPanel) sourceDnaPanel.close();
+}
+
+void SampleXEditor::toggleSourceDna()
+{
+    if (sourceDnaPanel.isOpen())
+    {
+        sourceDnaPanel.close();
+        return;
+    }
+    closeWaveOverlays (&sourceDnaPanel);
+    inputButton.setToggleState (true, juce::dontSendNotification);
+    sourceDnaPanel.open();
+    overlayChanged();
+}
+
+void SampleXEditor::toggleFlip()
+{
+    flipOpen = ! flipOpen;
+    overlayChanged();
+}
+
+void SampleXEditor::toggleFx()
+{
+    fxOpen = ! fxOpen;
+    if (fxOpen)
+        moreOpen = false;
+    overlayChanged();
+}
+
+void SampleXEditor::toggleMore()
+{
+    moreOpen = ! moreOpen;
+    if (moreOpen)
+        fxOpen = false;
+    overlayChanged();
+    refreshControls();
+}
+
+void SampleXEditor::resampleSelectedCue()
+{
+    const auto id = processor.getSelectedCue();
+    if (processor.getCues().find (id) == nullptr)
+    {
+        resampleStatus = "Select a cue to resample.";
+        content.repaint (footerArea);
+        return;
+    }
+    const auto file = processor.resampleCue (id);
+    resampleStatus = file.existsAsFile() ? "Resampled into " + file.getFileName() + " (new sample, original kept)."
+                                         : juce::String ("Resampling failed.");
+    content.repaint (footerArea);
 }
 
 //==============================================================================
@@ -470,74 +611,60 @@ void SampleXEditor::paint (juce::Graphics& g)
 
 void SampleXEditor::drawWordmark (juce::Graphics& g, juce::Rectangle<float> area)
 {
-    // "MZO / BEATZ" stacked, then "SAMPLE" + a geometric copper X (own design, no font glyph).
-    auto a = area;
-    auto mzo = a.removeFromLeft (78.0f);
-    g.setColour (theme::textGraphite);
-    g.setFont (theme::heading (31.0f));
-    g.drawText ("MZO", mzo.withHeight (36.0f).withY (area.getY() + 4.0f), juce::Justification::centredLeft);
-    g.setFont (theme::heading (21.0f));
-    g.drawText ("BEATZ", mzo.withHeight (24.0f).withY (area.getY() + 40.0f), juce::Justification::centredLeft);
-    a.removeFromLeft (10.0f);
-
-    const float h = 44.0f;
-    const auto font = theme::heading (h * 1.2f);
-    g.setFont (font);
-    const float textW = juce::GlyphArrangement::getStringWidth (font, "SAMPLE");
-    g.drawText ("SAMPLE", juce::Rectangle<float> (a.getX(), area.getY(), textW + 4.0f, h + 6.0f), juce::Justification::centredLeft);
-
-    const auto x = juce::Rectangle<float> (a.getX() + textW + 6.0f, area.getY() + 8.0f, h * 0.9f, h * 0.82f);
+    // Geometric copper X (own design, no font glyph), "SAMPLEX", "BY MZO BEATZ".
+    const auto x = juce::Rectangle<float> (area.getX() + 2.0f, area.getY() + 8.0f, 44.0f, 38.0f);
     juce::Path p;
     p.startNewSubPath (x.getX(), x.getY());
     p.lineTo (x.getRight(), x.getBottom());
     p.startNewSubPath (x.getRight(), x.getY());
     p.lineTo (x.getX(), x.getBottom());
     g.setColour (theme::brandCopper);
-    g.strokePath (p, juce::PathStrokeType (7.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
-    g.setColour (theme::ledAmber.withAlpha (0.55f));
+    g.strokePath (p, juce::PathStrokeType (9.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+    g.setColour (theme::ledAmber.withAlpha (0.45f));
     g.strokePath (p, juce::PathStrokeType (2.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
 
+    auto text = area.withTrimmedLeft (62.0f);
+    g.setColour (theme::textGraphite);
+    g.setFont (theme::heading (38.0f));
+    g.drawText ("SAMPLEX", text.withHeight (38.0f).withY (area.getY() + 2.0f), juce::Justification::centredLeft);
     g.setColour (theme::textMuted);
-    g.setFont (theme::label (13.0f, false));
-    g.drawText (juce::String::fromUTF8 ("SAMPLING INSTRUMENT  \xe2\x80\xa2  v") + JucePlugin_VersionString,
-                juce::Rectangle<float> (a.getX() + 2.0f, area.getY() + h + 10.0f, 320.0f, 16.0f), juce::Justification::centredLeft);
+    g.setFont (theme::label (13.0f));
+    g.drawText ("B Y   M Z O   B E A T Z", text.withHeight (16.0f).withY (area.getY() + 38.0f), juce::Justification::centredLeft);
 }
 
 void SampleXEditor::drawStatusDisplay (juce::Graphics& g, juce::Rectangle<int> r)
 {
     auto f = r.toFloat();
     g.setColour (theme::chassisEdge.darker (0.4f));
-    g.fillRoundedRectangle (f.expanded (3.0f), 8.0f);
+    g.fillRoundedRectangle (f.expanded (2.0f), 8.0f);
     g.setColour (theme::displayLcd);
-    g.fillRoundedRectangle (f, 6.0f);
+    g.fillRoundedRectangle (f, 7.0f);
 
-    auto d = r.reduced (12, 7);
-    auto top = d.removeFromTop (28);
-    g.setFont (theme::label (15.0f));
-    g.setColour (theme::textOnDarkMuted);
-    g.drawText ("SAMPLE:", top.removeFromLeft (64), juce::Justification::centredLeft);
-
-    d.removeFromTop (5);
-    auto bottom = d.removeFromTop (22);
-    // Tags from the analysis (only what was actually found).
+    auto d = r.reduced (12, 6);
+    d.removeFromTop (26);
+    // Tags: only what was actually found (analysis) or measured (file).
     juce::StringArray tags;
-    if (const auto& a = flipPanel.getAnalysis())
+    if (const auto* slot = processor.getActiveSlot(); slot != nullptr && slot->asset != nullptr)
     {
-        tags.add (a->drumLoop ? "DRUM LOOP" : "SAMPLE");
-        if (a->bpm > 0.0)
-            tags.add (juce::String (a->bpm, 1) + " BPM");
-        if (a->keyConfidence > 0.2f)
-            tags.add (core::keyName (a->keyRoot, a->minor));
+        if (const auto& a = flipPanel.getAnalysis())
+        {
+            tags.add (a->drumLoop ? "Drum loop" : "Sample");
+            if (a->bpm > 0.0)
+                tags.add (juce::String (a->bpm, 1) + " BPM");
+            if (a->keyConfidence > 0.2f)
+                tags.add (core::keyName (a->keyRoot, a->minor));
+        }
+        else
+            tags.add (slot->asset->isComplete() ? "Analysing" : "Loading");
+        tags.add (slot->asset->numChannels() == 1 ? "Mono" : "Stereo");
+        tags.add (juce::String (static_cast<double> (slot->asset->lengthInFrames()) / slot->asset->sampleRate(), 2) + " s");
     }
-    else if (const auto* slot = processor.getActiveSlot(); slot != nullptr && slot->asset != nullptr)
-        tags.add (slot->asset->isComplete() ? "ANALYSING" : "LOADING");
+    else
+        tags.add ("Drop a sample anywhere, or LOAD");
 
-    g.setFont (theme::value (12.5f));
-    g.setColour (theme::ledAmber);
-    juce::String text;
-    for (const auto& t : tags)
-        text << "[" << t << "] ";
-    g.drawText (text, bottom.withWidth (bottom.getWidth() - 150), juce::Justification::centredLeft, true);
+    g.setFont (theme::label (14.0f, false));
+    g.setColour (theme::textOnDarkMuted);
+    g.drawText (tags.joinIntoString (juce::String::fromUTF8 (" \xc2\xb7 ")), d.withWidth (d.getWidth() - 80), juce::Justification::centredLeft, true);
 }
 
 void SampleXEditor::drawMeter (juce::Graphics& g, juce::Rectangle<int> r, float level, float peakHold)
@@ -587,27 +714,14 @@ void SampleXEditor::paintContent (juce::Graphics& g)
     drawWordmark (g, wordmarkArea.toFloat());
     drawStatusDisplay (g, displayArea);
     {
-        // Status row: only measured values (docs/DESIGN_SYSTEM.md, deviation 7).
-        const auto mb = static_cast<double> (processor.getSampleMemoryBytes()) / (1024.0 * 1024.0);
-        const std::pair<juce::String, juce::String> items[] = {
-            { "CPU:", juce::String (processor.getCpuLoad() * 100.0f, 1) + "%" },
-            { "VOICES:", juce::String (processor.getSoundingVoices()) + "/128" },
-            { "RATE:", juce::String (processor.getSampleRate() > 0.0 ? processor.getSampleRate() / 1000.0 : 0.0, 1) + "k" },
-            { "RAM:", juce::String (mb, mb < 10.0 ? 1 : 0) + " MB" },
-        };
-        auto s = statusRow;
-        const int w = s.getWidth() / 4;
-        for (const auto& [name, value] : items)
-        {
-            auto cell = s.removeFromLeft (w);
-            g.setFont (theme::label (13.5f, false));
-            g.setColour (theme::textMuted);
-            const int nameW = juce::GlyphArrangement::getStringWidthInt (theme::label (13.5f, false), name + " ");
-            g.drawText (name, cell.removeFromLeft (nameW), juce::Justification::centredLeft);
-            g.setColour (theme::textGraphite);
-            g.setFont (theme::label (13.5f));
-            g.drawText (value, cell, juce::Justification::centredLeft);
-        }
+        const auto f = inputArea.toFloat();
+        g.setColour (theme::chassisShade);
+        g.fillRoundedRectangle (f, 7.0f);
+        g.setColour (theme::chassisEdge);
+        g.drawRoundedRectangle (f.reduced (0.5f), 7.0f, 1.0f);
+        g.setColour (theme::textMuted);
+        g.setFont (theme::label (12.0f));
+        g.drawText ("SAMPLE INPUT", inputArea.reduced (12, 5).withHeight (14), juce::Justification::centredLeft);
     }
 
     // Dark panel.
@@ -617,54 +731,154 @@ void SampleXEditor::paintContent (juce::Graphics& g)
     g.setColour (theme::panelGraphite);
     g.fillRoundedRectangle (wp, 8.0f);
 
-    if (vintageBar.isVisible())
+    // Toolbar text: what plays and at which tempo.
     {
-        drawBox (g, vintageArea, "VINTAGE SAMPLER CHARACTER", true);
-        drawBox (g, contextArea, "CONTEXTUAL CONTROLS", true);
-    }
-
-    // Performance zone.
-    g.setColour (theme::textGraphite);
-    g.setFont (theme::label (17.0f));
-    g.drawText ("BANK:", bankArea.withHeight (20), juce::Justification::centredLeft);
-    g.setColour (theme::chassisEdge);
-    g.drawVerticalLine (bankArea.getRight() + 11, static_cast<float> (perfArea.getY() + 8), static_cast<float> (perfArea.getBottom() - 8));
-    g.drawVerticalLine (paramArea.getX() - 11, static_cast<float> (perfArea.getY() + 8), static_cast<float> (perfArea.getBottom() - 8));
-    {
-        auto title = globalArea.withHeight (20);
-        g.setColour (theme::textGraphite);
+        auto t = toolbarArea.withTrimmedLeft (playButton.getRight() - toolbarArea.getX() + 12);
+        t.setRight (holdBox.getX() - 10);
         g.setFont (theme::label (14.0f));
-        g.drawText ("GLOBAL PITCH", title.removeFromLeft (title.getWidth() / 2), juce::Justification::centred);
-        g.drawText ("FINE", title, juce::Justification::centred);
+        g.setColour (theme::textOnDark);
+        const auto host = processor.getHostTempo();
+        juce::String text = processor.isPreviewing() ? "PLAYING SOURCE" : "SOURCE";
+        g.drawText (text, t.removeFromLeft (150), juce::Justification::centredLeft);
+        g.setColour (theme::ledAmber);
+        if (host > 0.0)
+            g.drawText ("HOST " + juce::String (host, 1) + " BPM", t.removeFromLeft (150), juce::Justification::centredLeft);
+        if (const auto& a = flipPanel.getAnalysis(); a.has_value() && a->bpm > 0.0)
+        {
+            g.setColour (theme::textOnDarkMuted);
+            g.drawText ("SAMPLE " + juce::String (a->bpm, 1) + " BPM", t.removeFromLeft (170), juce::Justification::centredLeft);
+        }
     }
 
-    // Master effects row.
-    g.setColour (theme::chassisShade);
-    g.fillRect (fxArea);
-    g.setColour (theme::chassisEdge);
-    g.drawHorizontalLine (fxArea.getY(), 0.0f, static_cast<float> (baseWidth));
-    g.drawHorizontalLine (fxArea.getBottom() - 1, 0.0f, static_cast<float> (baseWidth));
-    for (auto* k : fxKnobs())
+    // Info row: start / end of the selection or the selected cue, its pad and length.
     {
-        auto t = k->textArea;
+        const auto* slot = processor.getActiveSlot();
+        const double rate = slot != nullptr && slot->asset != nullptr ? slot->asset->sampleRate() : 0.0;
+        std::optional<core::SourceRange> range = waveform.getSelection();
+        const auto* cue = processor.getCues().find (processor.getSelectedCue());
+        if (! range && cue != nullptr && cue->source == processor.getActiveSourceId())
+            range = cue->range;
+        auto r = infoRow;
+        g.setFont (theme::value (12.5f));
+        if (range && rate > 0.0)
+        {
+            const auto fmt = [rate] (core::SamplePosition pos) { return juce::String (static_cast<double> (pos) / rate, 3) + " s"; };
+            g.setColour (theme::textOnDarkMuted);
+            g.drawText ("START " + fmt (range->start), r.removeFromLeft (180), juce::Justification::centredLeft);
+            g.drawText ("END " + fmt (range->end), r.removeFromLeft (180), juce::Justification::centredLeft);
+            juce::String right;
+            if (cue != nullptr && ! waveform.getSelection())
+                right << "CUE " << CueStrip::padName (cue->playback.midiNote) << juce::String::fromUTF8 (" \xc2\xb7 ");
+            right << "LENGTH " << fmt (range->length());
+            if (const auto& a = flipPanel.getAnalysis(); a.has_value() && a->bpm > 0.0)
+            {
+                const double beats = static_cast<double> (range->length()) / rate * a->bpm / 60.0;
+                right << juce::String::fromUTF8 (" \xc2\xb7 ") << juce::String (beats, 2) << " BEATS";
+            }
+            g.setColour (theme::ledAmber);
+            g.drawText (right, r, juce::Justification::centredRight);
+        }
+        else
+        {
+            g.setColour (theme::textOnDarkMuted);
+            g.drawText ("Drag to select, then SET CUE (Enter), or hold the waveform and press a key or pad.", r, juce::Justification::centredLeft);
+        }
+    }
+
+    // Bottom zone.
+    if (! moreOpen)
+    {
+        g.setColour (theme::textGraphite);
+        g.setFont (theme::label (17.0f));
+        g.drawText ("BANK", bankArea.withWidth (56), juce::Justification::centredLeft);
+    }
+
+    const auto inset = [&g] (juce::Rectangle<int> r, juce::Colour fill)
+    {
+        const auto f = r.toFloat();
+        g.setColour (fill);
+        g.fillRoundedRectangle (f, 8.0f);
+        g.setColour (theme::chassisEdge);
+        g.drawRoundedRectangle (f.reduced (0.5f), 8.0f, 1.0f);
+    };
+
+    if (moreOpen)
+    {
+        inset (moreArea, theme::chassisShade);
+        const auto d = moreDarkArea.toFloat();
+        g.setColour (theme::panelGraphite);
+        g.fillRoundedRectangle (d, 7.0f);
+        g.setColour (theme::textOnDarkMuted);
+        g.setFont (theme::label (12.5f, false));
+        g.drawFittedText ("Pitch, fine and time mode; envelope A D S R. Machine details: HERITAGE above.",
+                          moreDarkArea.reduced (12, 10).withTrimmedTop (186).withTrimmedRight (120), juce::Justification::topLeft, 2);
+    }
+    else if (fxOpen)
+    {
+        inset (fxArea, theme::chassisShade);
         g.setColour (theme::textGraphite);
         g.setFont (theme::label (16.0f));
-        g.drawText (k->line1, t.removeFromTop (t.getHeight() / 2 - 8).withTrimmedTop (2), juce::Justification::bottomLeft);
-        g.drawText (k->line2, t.removeFromTop (18), juce::Justification::centredLeft);
+        g.drawText ("OUTPUT FX", fxArea.reduced (14, 8).withHeight (20), juce::Justification::centredLeft);
         g.setColour (theme::textMuted);
-        g.setFont (theme::value (12.0f));
-        g.drawText (k->slider.getTextFromValue (k->slider.getValue()), t.removeFromTop (16), juce::Justification::centredLeft);
+        g.setFont (theme::label (12.5f, false));
+        g.drawText ("after the cues, on the sum", fxArea.reduced (14, 8).withHeight (20).withTrimmedLeft (110), juce::Justification::centredLeft);
+        for (auto* k : fxKnobs())
+        {
+            auto t = k->textArea;
+            g.setColour (theme::textGraphite);
+            g.setFont (theme::label (13.5f));
+            g.drawText (k->line1 + " " + k->line2, t.removeFromTop (18), juce::Justification::centred);
+            g.setColour (theme::textMuted);
+            g.setFont (theme::value (12.0f));
+            g.drawText (k->slider.getTextFromValue (k->slider.getValue()), t.removeFromTop (16), juce::Justification::centred);
+        }
+        auto gt = globalTextArea;
+        g.setColour (theme::textGraphite);
+        g.setFont (theme::label (14.0f));
+        g.drawText ("GLOBAL PITCH / FINE", gt.removeFromTop (22), juce::Justification::centredLeft);
+        g.setColour (theme::textMuted);
+        g.setFont (theme::label (12.0f, false));
+        g.drawFittedText ("All pads together. Tape cues change speed, elastic and sync cues keep their length.", gt, juce::Justification::topLeft, 4);
+        auto m = meterArea;
+        drawMeter (g, m.removeFromLeft (m.getWidth() / 2 - 1), meterL, holdL);
+        m.removeFromLeft (2);
+        drawMeter (g, m, meterR, holdR);
     }
-    auto m = meterArea;
-    drawMeter (g, m.removeFromLeft (m.getWidth() / 2 - 1), meterL, holdL);
-    m.removeFromLeft (2);
-    drawMeter (g, m, meterR, holdR);
+    else
+        inset (paramArea, theme::chassisShade);
 
-    // Status line.
-    g.setColour (theme::textMuted);
-    g.setFont (theme::label (13.0f, false));
-    g.drawText (lastInfo, footerArea.withTrimmedRight (160), juce::Justification::centredLeft, true);
-    g.drawText (juce::String::fromUTF8 ("MZO BEATZ \xc2\xa9 2026"), footerArea, juce::Justification::centredRight);
+    // Status bar: measured values only (docs/DESIGN_SYSTEM.md), then hints, then FX / master.
+    {
+        const auto f = footerArea.toFloat();
+        g.setColour (theme::panelGraphite);
+        g.fillRoundedRectangle (f, 5.0f);
+        auto r = footerArea.reduced (12, 0);
+        const auto rate = processor.getSampleRate();
+        const auto mb = static_cast<double> (processor.getSampleMemoryBytes()) / (1024.0 * 1024.0);
+        const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
+        juce::String left = (rate > 0.0 ? juce::String (rate / 1000.0, 1) + " kHz" : juce::String ("-- kHz")) + dot
+                          + juce::String (processor.getSoundingVoices()) + "/128 VOICES" + dot
+                          + "CPU " + juce::String (processor.getCpuLoad() * 100.0f, 1) + "%" + dot
+                          + juce::String (mb, mb < 10.0 ? 1 : 0) + " MB";
+        const auto& media = processor.getMediaDna();
+        if (media.isActive())
+            left << dot << "INPUT " << juce::String (core::media::info (media.type).name).toUpperCase()
+                 << (processor.isMediaRendering() ? " (RENDERING)" : processor.getMediaCompare() ? " (A/B: ORIGINAL)" : "");
+        g.setFont (theme::label (12.5f));
+        g.setColour (theme::textOnDark);
+        const int lw = juce::GlyphArrangement::getStringWidthInt (theme::label (12.5f), left) + 24;
+        g.drawText (left, r.removeFromLeft (lw), juce::Justification::centredLeft);
+
+        auto right = r.removeFromRight (140);
+        g.setColour (theme::ledAmber);
+        g.drawText ("MASTER " + juce::String (processor.outputGain->get(), 1) + " dB", right, juce::Justification::centredRight);
+        r.removeFromRight (70); // FX button
+        g.setColour (theme::textOnDarkMuted);
+        g.setFont (theme::label (12.0f, false));
+        if (mappingShown.isNotEmpty())
+            g.setColour (theme::ledAmber);
+        g.drawText (mappingShown.isNotEmpty() ? mappingShown : resampleStatus.isNotEmpty() ? resampleStatus : lastInfo, r, juce::Justification::centredLeft, true);
+    }
 }
 
 //==============================================================================
@@ -699,6 +913,19 @@ bool SampleXEditor::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::escapeKey && exportPanel.isOpen())
     {
         exportPanel.close();
+        return true;
+    }
+
+    if (key == juce::KeyPress::escapeKey && sourceDnaPanel.isOpen())
+    {
+        sourceDnaPanel.close();
+        return true;
+    }
+
+    if (key == juce::KeyPress::escapeKey && (moreOpen || fxOpen))
+    {
+        moreOpen = fxOpen = false;
+        overlayChanged();
         return true;
     }
 
@@ -801,8 +1028,7 @@ void SampleXEditor::toggleSmartCut()
         return;
     }
 
-    heritagePanel.close();
-    exportPanel.close();
+    closeWaveOverlays (&smartCutPanel);
     smartCutButton.setToggleState (true, juce::dontSendNotification);
     smartCutPanel.open();
     overlayChanged();
@@ -857,10 +1083,8 @@ void SampleXEditor::toggleHeritage()
         return;
     }
 
-    smartCutPanel.close();
-    exportPanel.close();
+    closeWaveOverlays (&heritagePanel);
     heritageToolButton.setToggleState (true, juce::dontSendNotification);
-    vintageBar.setDnaOpen (true);
     heritagePanel.open();
     overlayChanged();
 }
@@ -873,8 +1097,7 @@ void SampleXEditor::toggleExport()
         return;
     }
 
-    smartCutPanel.close();
-    heritagePanel.close();
+    closeWaveOverlays (&exportPanel);
     exportToolButton.setToggleState (true, juce::dontSendNotification);
     exportPanel.open();
     overlayChanged();
@@ -901,12 +1124,32 @@ void SampleXEditor::timerCallback()
     }
 
     addCueButton.setEnabled (waveform.getSelection().has_value());
+    waveform.setAnalysis (flipPanel.getAnalysis());
+    if (processor.takeCreatedByHold().isValid())
+        waveform.holdCreated();
+    {
+        const auto [msg, when] = processor.getMappingMessage();
+        const bool recent = msg.isNotEmpty() && juce::Time::getMillisecondCounter() - when < 6000;
+        const auto shown = recent ? msg : juce::String();
+        if (shown != mappingShown)
+        {
+            mappingShown = shown;
+            content.repaint (footerArea);
+        }
+    }
+    if (sourceDnaPanel.isOpen())
+        sourceDnaPanel.repaint(); // rendering state
+    content.repaint (infoRow);
     smartCutPanel.poll();
     {
         const bool hadAnalysis = flipPanel.getAnalysis().has_value();
         flipPanel.poll();
         if (hadAnalysis != flipPanel.getAnalysis().has_value())
+        {
             content.repaint (displayArea);
+            content.repaint (toolbarArea);
+            waveform.setAnalysis (flipPanel.getAnalysis());
+        }
     }
     pads.releaseLiftedKeys(); // also catches keys released while the window lost focus
     pads.updateLights();
@@ -918,8 +1161,9 @@ void SampleXEditor::timerCallback()
     meterR = juce::jmax (r, meterR * fall);
     holdL = juce::jmax (l, holdL * 0.985f);
     holdR = juce::jmax (r, holdR * 0.985f);
-    content.repaint (meterArea.expanded (2));
-    content.repaint (statusRow);
+    if (fxOpen)
+        content.repaint (meterArea.expanded (2));
+    content.repaint (footerArea);
 }
 
 void SampleXEditor::refreshControls()
@@ -928,8 +1172,15 @@ void SampleXEditor::refreshControls()
     lastInfo = describeSource();
     cuePanel.refresh();
     contextBar.refresh();
-    vintageBar.refresh();
+    cueStrip.refresh();
+    sourceDnaPanel.refresh();
     heritagePanel.refresh();
+    {
+        const auto& media = processor.getMediaDna();
+        inputButton.setButtonText (juce::String (core::media::info (media.type).name).toUpperCase());
+        abButton.setEnabled (media.isActive());
+        abButton.setToggleState (processor.getMediaCompare(), juce::dontSendNotification);
+    }
     fullLevelButton.setToggleState (processor.getFullLevel(), juce::dontSendNotification);
     pads.refresh();
     keyModeBox.setSelectedId (static_cast<int> (processor.getKeyMode()) + 1, juce::dontSendNotification);
@@ -937,10 +1188,11 @@ void SampleXEditor::refreshControls()
     chopButton.setToggleState (processor.isLiveChopping(), juce::dontSendNotification);
     playButton.setToggleState (processor.isPreviewing(), juce::dontSendNotification);
     playButton.setButtonText (processor.isPreviewing() ? "STOP" : "PLAY");
-    chopButton.setButtonText (processor.isLiveChopping() ? "Stop Chop (" + juce::String (processor.getNumChopMarks()) + ")" : "Live Chop");
+    chopButton.setButtonText (processor.isLiveChopping() ? "STOP CHOP (" + juce::String (processor.getNumChopMarks()) + ")" : "LIVE CHOP");
+    resampleButton.setEnabled (processor.getCues().find (processor.getSelectedCue()) != nullptr);
     heritageButton.setToggleState (theme::current() == theme::Edition::heritage, juce::dontSendNotification);
     midnightButton.setToggleState (theme::current() == theme::Edition::midnight, juce::dontSendNotification);
-    layerButton.setColour (juce::ToggleButton::textColourId, theme::textGraphite);
+    layerButton.setColour (juce::ToggleButton::textColourId, theme::textOnDark);
     for (auto* k : { &globalPitchKnob, &globalFineKnob })
         k->setColour (juce::Slider::textBoxTextColourId, theme::textGraphite);
 
@@ -1001,7 +1253,7 @@ juce::String SampleXEditor::describeSource() const
              << " (" << juce::String (static_cast<double> (cue->range.length()) / asset.sampleRate() * 1000.0, 1) << " ms)"
              << (cue->playback.midiNote >= 0 ? "   |   Note " + CuePanel::noteName (cue->playback.midiNote) : juce::String ("   |   No note"));
     else
-        info << "   |   Drag to select, then Add Cue (Enter). New cues are mapped from C1 (36) upwards.";
+        info << "   |   New cues go to the next free pad (A01 = C1, note 36).";
 
     return info;
 }

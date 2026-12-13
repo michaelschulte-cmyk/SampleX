@@ -4,6 +4,7 @@
 
 #include "samplex/core/Cue.h"
 #include "samplex/core/PeakCache.h"
+#include "samplex/core/Analysis.h"
 
 #include <optional>
 
@@ -57,6 +58,25 @@ public:
     [[nodiscard]] core::SourceRange getViewRange() const noexcept { return { viewStart, viewStart + viewLength }; }
     void mouseMagnify (const juce::MouseEvent&, float scaleFactor) override;
 
+    // Snap and markers --------------------------------------------------------------------
+    /** Where selections and cue edges snap. Cmd/Ctrl while dragging bypasses it. */
+    enum class Snap { off, transient, beat, zero };
+    void setSnapMode (Snap s) { snap = s; repaint(); }
+    [[nodiscard]] Snap getSnapMode() const noexcept { return snap; }
+    /** The analysis of the active source: its hits become transient markers and snap points,
+        its tempo a beat and bar grid (only when a tempo was found). Cheap to call repeatedly. */
+    void setAnalysis (const std::optional<core::SampleAnalysis>&);
+    /** The snapped position for pos (in source frames), within maxPixels on screen. */
+    [[nodiscard]] core::SamplePosition snapPosition (core::SamplePosition pos, float maxPixels = 10.0f) const;
+
+    /** Length of a cue made by Hold. Press. Play. without dragging a range. */
+    enum class HoldLength { nextHit, beat, bar, halfSecond };
+    void setHoldLength (HoldLength l) { holdLength = l; }
+    /** The range a hold at pos would map (exposed for tests). */
+    [[nodiscard]] core::SourceRange holdRange (core::SamplePosition pos) const;
+    /** Called by the editor after a hold-and-press made a cue: ends the gesture. */
+    void holdCreated();
+
     /** SmartCut preview: dashed cut lines and the analysed range. Empty clears it. */
     void setCutPreview (std::vector<core::SamplePosition> cuts, std::optional<core::SourceRange> range);
 
@@ -92,6 +112,16 @@ public:
     [[nodiscard]] std::array<juce::Button*, 4> getZoomButtons() noexcept { return { &zoomInButton, &zoomOutButton, &zoomSelButton, &zoomFitButton }; }
 
 private:
+    Snap snap = Snap::transient;
+    HoldLength holdLength = HoldLength::nextHit;
+    bool createByHold = false;
+    bool snapBypass = false;
+    std::vector<core::SamplePosition> transients;
+    double beatFrames = 0.0;
+    core::SamplePosition firstBeat = 0;
+    std::size_t analysisSignature = 0;
+    void drawGrid (juce::Graphics&);
+
     juce::TextButton zoomOutButton { "-" }, zoomInButton { "+" }, zoomFitButton { "Fit" }, zoomSelButton { "Sel" };
     juce::Rectangle<int> laneArea, mainArea, overviewArea;
 

@@ -178,7 +178,7 @@ void PadGrid::updateLights()
 
 void PadGrid::resized()
 {
-    gridArea = getLocalBounds().reduced (10);
+    gridArea = getLocalBounds().reduced (6);
 }
 
 juce::Rectangle<int> PadGrid::padBounds (int pad) const
@@ -188,7 +188,7 @@ juce::Rectangle<int> PadGrid::padBounds (int pad) const
     const float cw = static_cast<float> (gridArea.getWidth()) / 4.0f;
     const float ch = static_cast<float> (gridArea.getHeight()) / 4.0f;
     return juce::Rectangle<float> (static_cast<float> (gridArea.getX()) + col * cw, static_cast<float> (gridArea.getY()) + row * ch, cw, ch)
-               .reduced (8.0f, 6.0f).toNearestInt();
+               .reduced (5.0f, 4.0f).toNearestInt();
 }
 
 int PadGrid::padAt (juce::Point<int> p) const
@@ -264,15 +264,28 @@ void PadGrid::paint (juce::Graphics& g)
             g.fillRoundedRectangle (r, 6.0f);
         }
 
+        if (std::find (selectedNotes.begin(), selectedNotes.end(), note) != selectedNotes.end())
+        {
+            g.setColour (theme::brandCopper);
+            g.drawRoundedRectangle (r.expanded (2.5f), 8.0f, 2.0f);
+        }
+
         // Border: cue colour for mapped pads, a neutral edge for empty ones.
         g.setColour (mapped != nullptr ? cueColour.withAlpha (0.95f) : theme::chassisEdge.darker (0.1f));
         g.drawRoundedRectangle (r.reduced (1.0f), 6.0f, mapped != nullptr ? 2.0f : 1.0f);
 
-        auto content = r.reduced (11.0f, 8.0f);
-        auto top = content.removeFromTop (15.0f);
+        // Activity strip in the cue colour at the top edge (brighter on hits), like a pad LED.
+        if (mapped != nullptr)
+        {
+            g.setColour (cueColour.withAlpha (0.55f + 0.45f * glowAmount));
+            g.fillRoundedRectangle (r.reduced (10.0f, 0.0f).withHeight (3.0f).translated (0.0f, 3.0f), 1.5f);
+        }
+
+        auto content = r.reduced (9.0f, 5.0f).withTrimmedTop (2.0f);
+        auto top = content.removeFromTop (14.0f);
 
         g.setColour (theme::padText.withAlpha (0.7f));
-        g.setFont (theme::label (13.5f, false));
+        g.setFont (theme::label (12.5f, false));
         g.drawText (juce::String::charToString (bankLetter) + juce::String (pad + 1).paddedLeft ('0', 2), top, juce::Justification::centredLeft);
 
         // Computer key of the pad (or the prompt while assigning), top right.
@@ -308,16 +321,16 @@ void PadGrid::paint (juce::Graphics& g)
             g.drawText (juce::String (mapped->id.value).paddedLeft ('0', 2), chip, juce::Justification::centred);
 
             g.setColour (theme::padText);
-            g.setFont (theme::label (16.0f));
+            g.setFont (theme::label (14.5f));
             const auto name = mapped->name.empty() ? "CUE " + juce::String (mapped->id.value) : juce::String (mapped->name).toUpperCase();
             g.drawText (name + (layers > 1 ? "  +" + juce::String (layers - 1) : juce::String()),
-                        content.removeFromBottom (20.0f), juce::Justification::bottomLeft, true);
+                        content.removeFromBottom (17.0f), juce::Justification::bottomLeft, true);
         }
         else
         {
             g.setColour (theme::padText.withAlpha (0.4f));
             g.setFont (theme::label (13.0f, false));
-            g.drawText (CuePanel::noteName (note), content.removeFromBottom (18.0f), juce::Justification::bottomLeft, true);
+            g.drawText (CuePanel::noteName (note), content.removeFromBottom (16.0f), juce::Justification::bottomLeft, true);
         }
     }
 }
@@ -359,11 +372,34 @@ void PadGrid::mouseDown (const juce::MouseEvent& e)
     }
 
     pressedPad = padAt (e.getPosition());
+    dragStarted = false;
 
     if (pressedPad < 0)
         return;
 
     pressedNote = noteForPad (bank, pressedPad);
+
+    if (e.mods.isShiftDown())
+    {
+        // Multi-selection for batch edits; does not play.
+        const auto it = std::find (selectedNotes.begin(), selectedNotes.end(), pressedNote);
+        if (it != selectedNotes.end())
+            selectedNotes.erase (it);
+        else
+            selectedNotes.push_back (pressedNote);
+        pressedPad = -1;
+        pressedNote = -1;
+        repaint (gridArea);
+        if (onSelectionChanged)
+            onSelectionChanged();
+        return;
+    }
+    if (! selectedNotes.empty())
+    {
+        selectedNotes.clear();
+        if (onSelectionChanged)
+            onSelectionChanged();
+    }
     const auto r = padBounds (pressedPad);
     const float velocity = 0.35f + 0.65f * (1.0f - static_cast<float> (e.y - r.getY()) / static_cast<float> (juce::jmax (1, r.getHeight())));
     processor.padPressed (pressedNote, velocity);
@@ -376,6 +412,34 @@ void PadGrid::mouseDown (const juce::MouseEvent& e)
         }
 
     repaint (gridArea);
+}
+
+void PadGrid::mouseDrag (const juce::MouseEvent& e)
+{
+    if (pressedPad < 0 || dragStarted || e.getDistanceFromDragStart() < 10 || padAt (e.getPosition()) == pressedPad)
+        return;
+
+    // Dragging a pad onto another one: stop the sound, then drag.
+    dragStarted = true;
+    processor.padReleased (pressedNote);
+    const int note = pressedNote;
+    pressedPad = -1;
+    pressedNote = -1;
+    repaint (gridArea);
+
+    if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this))
+    {
+        juce::Image image (juce::Image::ARGB, 70, 22, true);
+        {
+            juce::Graphics g (image);
+            g.setColour (theme::brandCopper.withAlpha (0.9f));
+            g.fillRoundedRectangle (image.getBounds().toFloat(), 4.0f);
+            g.setColour (juce::Colours::white);
+            g.setFont (theme::label (12.0f));
+            g.drawText ("PAD", image.getBounds(), juce::Justification::centred);
+        }
+        container->startDragging ("pad:" + juce::String (note), this, juce::ScaledImage (image));
+    }
 }
 
 void PadGrid::mouseUp (const juce::MouseEvent&)
@@ -391,7 +455,7 @@ void PadGrid::mouseUp (const juce::MouseEvent&)
 bool PadGrid::isInterestedInDragSource (const SourceDetails& d)
 {
     const auto s = d.description.toString();
-    return s.startsWith ("sel:") || s.startsWith ("cue:");
+    return s.startsWith ("sel:") || s.startsWith ("cue:") || s.startsWith ("pad:");
 }
 
 void PadGrid::itemDragEnter (const SourceDetails& d) { itemDragMove (d); }
@@ -425,6 +489,16 @@ void PadGrid::itemDropped (const SourceDetails& d)
     const int note = noteForPad (bank, pad);
     const auto s = d.description.toString();
 
+    if (s.startsWith ("pad:"))
+    {
+        const int from = s.fromFirstOccurrenceOf ("pad:", false, false).getIntValue();
+        if (juce::ModifierKeys::currentModifiers.isAltDown())
+            processor.duplicatePad (from, note);
+        else
+            processor.swapPads (from, note);
+        return;
+    }
+
     if (s.startsWith ("sel:"))
     {
         // "sel:<start>:<end>" in source frames of the active source.
@@ -437,6 +511,53 @@ void PadGrid::itemDropped (const SourceDetails& d)
     {
         const auto id = static_cast<std::uint64_t> (s.fromFirstOccurrenceOf ("cue:", false, false).getLargeIntValue());
         processor.assignNote (core::CueId { id }, note);
+    }
+}
+
+} // namespace samplex
+
+
+namespace samplex
+{
+
+bool PadGrid::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& f : files)
+        if (processor.getLoader().isSupportedFile (juce::File (f)))
+            return true;
+    return false;
+}
+
+void PadGrid::fileDragMove (const juce::StringArray&, int x, int y)
+{
+    const auto pad = padAt ({ x, y });
+    if (pad != dropPad)
+    {
+        dropPad = pad;
+        repaint (gridArea);
+    }
+}
+
+void PadGrid::fileDragExit (const juce::StringArray&)
+{
+    dropPad = -1;
+    repaint (gridArea);
+}
+
+void PadGrid::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    const auto pad = padAt ({ x, y });
+    dropPad = -1;
+    repaint (gridArea);
+
+    // One file per pad, from the pad dropped on upwards (more files fill the next pads).
+    int next = pad < 0 ? 0 : pad;
+    for (const auto& f : files)
+    {
+        const juce::File file (f);
+        if (! processor.getLoader().isSupportedFile (file) || next > 15)
+            continue;
+        processor.loadFileToPad (file, noteForPad (bank, next++));
     }
 }
 

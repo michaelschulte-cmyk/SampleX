@@ -29,15 +29,17 @@ target_sources(SampleX PRIVATE
     StateSerializer.cpp
     WaveformView.cpp
     CuePanel.cpp
+    CueStrip.cpp
     SmartCutPanel.cpp
+    SourceDnaPanel.cpp
     FlipPanel.cpp
     OutputRecorder.cpp
     ExportPanel.cpp
     HeritagePrinter.cpp
+    MediaPrinter.cpp
     HeritagePanel.cpp
     MasterFx.cpp
     ContextBar.cpp
-    VintageBar.cpp
     PadGrid.cpp
     Theme.cpp
     LookAndFeel.cpp)

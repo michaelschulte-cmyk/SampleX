@@ -88,9 +88,9 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     voices.setGlobalPitch (static_cast<double> (globalPitch->get()) + static_cast<double> (globalFine->get()) / 100.0);
 
     // Note-ons go through learn and live chop first: while armed, notes are captured, not played.
-    auto handleNoteOn = [this, snapshot] (int channel, int note, float velocity)
+    auto handleNoteOn = [this, snapshot] (int channel, int note, float velocity, bool fromPads)
     {
-        NoteEvent ev { note, velocity, -1.0 };
+        NoteEvent ev { note, velocity, -1.0, channel == padChannel && fromPads ? 0 : channel };
 
         if (learnArmed.load (std::memory_order_relaxed))
         {
@@ -116,7 +116,7 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     {
         switch (ev.type)
         {
-            case GuiEvent::Type::noteOn:  handleNoteOn (padChannel, ev.note, ev.velocity); break;
+            case GuiEvent::Type::noteOn:  handleNoteOn (padChannel, ev.note, ev.velocity, true); break;
             case GuiEvent::Type::noteOff:
                 voices.noteOff (padChannel, ev.note);
                 audioToGui.push ({ ev.note, 0.0f, -1.0 });
@@ -159,7 +159,7 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         const auto msg = meta.getMessage();
 
         if (msg.isNoteOn())
-            handleNoteOn (msg.getChannel(), msg.getNoteNumber(), msg.getFloatVelocity());
+            handleNoteOn (msg.getChannel(), msg.getNoteNumber(), msg.getFloatVelocity(), false);
         else if (msg.isNoteOff())
         {
             voices.noteOff (msg.getChannel(), msg.getNoteNumber());
@@ -256,16 +256,37 @@ void SampleXProcessor::rebuildInstrument()
 {
     auto snap = std::make_shared<core::InstrumentSnapshot>();
 
+    // Source DNA: each source plays its media print once it is ready (same length and rate,
+    // so cue positions stay valid); Heritage prints are then made from the coloured source.
+    std::map<std::uint64_t, core::AudioAssetPtr> playAssets;
+    std::vector<core::AssetId> mediaSources;
+
     for (const auto& ref : sources.getRefs())
         if (const auto* slot = sources.find (ref.id); slot != nullptr && slot->asset != nullptr)
-            snap->sources.push_back ({ ref.id, slot->asset });
+        {
+            auto asset = slot->asset;
+
+            if (mediaDna.isActive())
+            {
+                mediaSources.push_back (ref.id);
+
+                if (! mediaCompare)
+                    if (auto print = mediaPrinter.get (ref.id, slot->asset, mediaDna))
+                        asset = std::move (print);
+            }
+
+            playAssets[ref.id.value] = asset;
+            snap->sources.push_back ({ ref.id, asset });
+        }
+
+    mediaPrinter.retain (mediaSources);
 
     bool activeHasCues = false;
     std::vector<core::CueId> heritageCues;
 
     // Heritage: a cue with a ready print plays the print (record stage done offline); until
     // then it plays dry. Positions and loops are mapped into print frames.
-    const auto playable = [this, &snap, &heritageCues] (const core::Cue& c) -> core::PlayableCue
+    const auto playable = [this, &snap, &heritageCues, &playAssets] (const core::Cue& c) -> core::PlayableCue
     {
         core::PlayableCue pc;
         pc.id = c.id;
@@ -277,12 +298,12 @@ void SampleXProcessor::rebuildInstrument()
             return pc;
 
         heritageCues.push_back (c.id);
-        const auto* slot = sources.find (c.source);
+        const auto found = playAssets.find (c.source.value);
 
-        if (slot == nullptr)
+        if (found == playAssets.end())
             return pc;
 
-        const auto* print = heritagePrinter.get (c.id, slot->asset, c.range, c.playback.heritage);
+        const auto* print = heritagePrinter.get (c.id, found->second, c.range, c.playback.heritage);
 
         if (print == nullptr)
             return pc;
@@ -343,6 +364,58 @@ void SampleXProcessor::rebuildInstrument()
     heritagePrinter.retain (heritageCues);
     lastSnapshot = snap;
     instrument.publish (std::move (snap));
+}
+
+void SampleXProcessor::setMediaDna (const core::MediaDna& dna)
+{
+    auto d = dna;
+    d.sanitise();
+
+    if (d == mediaDna)
+        return;
+
+    mediaDna = d;
+    rebuildInstrument();
+    ++revision;
+    refreshStateCache();
+}
+
+int SampleXProcessor::setHeritageForAll (core::HeritageModel model)
+{
+    endCueEditGesture();
+    auto before = cues;
+    int changed = 0;
+
+    for (const auto& c : before.cues())
+    {
+        if (c.source != activeSource || c.locked || c.playback.heritage.model == model)
+            continue;
+
+        auto pb = c.playback;
+        const float rec = pb.heritage.recordSemitones;
+        pb.heritage = core::heritage::preset (model);
+        pb.heritage.recordSemitones = model == core::HeritageModel::off ? 0.0f : rec;
+        if (model == core::HeritageModel::off)
+            pb.pitchSemitones += rec; // undo a 45 RPM compensation
+        pb.sanitise();
+        if (cues.setPlayback (c.id, pb))
+            ++changed;
+    }
+
+    if (changed > 0)
+        commitCueChange (std::move (before), "Sampling machine");
+
+    return changed;
+}
+
+void SampleXProcessor::setMediaCompare (bool playOriginal)
+{
+    if (mediaCompare == playOriginal)
+        return;
+
+    mediaCompare = playOriginal;
+    rebuildInstrument();
+    ++revision;
 }
 
 //==============================================================================
@@ -459,6 +532,25 @@ bool SampleXProcessor::setCueRange (core::CueId id, core::SourceRange range)
     return true;
 }
 
+int SampleXProcessor::applyToCues (const std::vector<core::CueId>& ids, const std::function<void (core::CuePlayback&)>& change)
+{
+    const bool own = ! gestureBefore.has_value();
+    if (own)
+        beginCueEditGesture();
+    int n = 0;
+    for (const auto id : ids)
+        if (const auto* c = cues.find (id); c != nullptr && ! c->locked)
+        {
+            auto pb = c->playback;
+            change (pb);
+            pb.sanitise();
+            n += setCuePlayback (id, pb) ? 1 : 0;
+        }
+    if (own)
+        endCueEditGesture();
+    return n;
+}
+
 void SampleXProcessor::beginCueEditGesture()
 {
     if (! gestureBefore)
@@ -520,20 +612,41 @@ bool SampleXProcessor::redo()
 //==============================================================================
 bool SampleXProcessor::takeNoteFromOthers (core::CueId keep, int note)
 {
-    bool changed = false;
+    int taken = 0, layered = 0;
 
-    if (layerOnCollision || note < 0)
-        return false;
+    if (note >= 0)
+        for (const auto& c : cues.cues())
+            if (c.id != keep && c.playback.midiNote == note)
+            {
+                if (layerOnCollision || c.locked)
+                {
+                    ++layered;
+                    continue;
+                }
+                auto pb = c.playback;
+                pb.midiNote = -1;
+                if (cues.setPlayback (c.id, pb))
+                    ++taken;
+            }
 
-    for (const auto& c : cues.cues())
-        if (c.id != keep && c.playback.midiNote == note && ! c.locked)
-        {
-            auto pb = c.playback;
-            pb.midiNote = -1;
-            changed = cues.setPlayback (c.id, pb) || changed;
-        }
+    reportMapping (keep, note, taken);
+    if (layered > 0)
+        mappingMessage << "  " << juce::String (layered) << (layered == 1 ? " other cue plays" : " other cues play") << " on this note too (layer or locked).";
+    return taken > 0;
+}
 
-    return changed;
+void SampleXProcessor::reportMapping (core::CueId id, int note, int taken)
+{
+    if (note < 0)
+        return;
+    juce::String pad;
+    if (note >= 36 && note < 100)
+        pad << juce::String::charToString (static_cast<juce::juce_wchar> ('A' + (note - 36) / 16)) << juce::String ((note - 36) % 16 + 1).paddedLeft ('0', 2) << ", ";
+    mappingMessage = "Cue " + juce::String (id.value) + " mapped to " + pad + "note " + juce::String (note) + ".";
+    if (taken > 0)
+        mappingMessage << " Taken from " << juce::String (taken) << (taken == 1 ? " other cue" : " other cues")
+                       << " (Undo brings it back; Layer keeps both).";
+    mappingMessageTime = juce::Time::getMillisecondCounter();
 }
 
 bool SampleXProcessor::assignNote (core::CueId id, int note)
@@ -557,7 +670,85 @@ bool SampleXProcessor::assignNote (core::CueId id, int note)
     return true;
 }
 
-std::optional<core::CueId> SampleXProcessor::addCueOnNote (core::SourceRange range, int note)
+bool SampleXProcessor::swapPads (int noteA, int noteB)
+{
+    endCueEditGesture();
+    if (noteA == noteB || noteA < 0 || noteB < 0 || noteA > 127 || noteB > 127)
+        return false;
+
+    auto before = cues;
+    bool changed = false;
+    for (const auto& c : before.cues())
+    {
+        if (c.locked || (c.playback.midiNote != noteA && c.playback.midiNote != noteB))
+            continue;
+        auto pb = c.playback;
+        pb.midiNote = pb.midiNote == noteA ? noteB : noteA;
+        changed = cues.setPlayback (c.id, pb) || changed;
+    }
+
+    if (changed)
+    {
+        mappingMessage = "Pads swapped (notes " + juce::String (noteA) + " and " + juce::String (noteB) + ").";
+        mappingMessageTime = juce::Time::getMillisecondCounter();
+        commitCueChange (std::move (before), "Swap pads");
+    }
+    return changed;
+}
+
+bool SampleXProcessor::duplicatePad (int fromNote, int toNote)
+{
+    endCueEditGesture();
+    if (fromNote == toNote || toNote < 0 || toNote > 127)
+        return false;
+
+    auto before = cues;
+    std::vector<core::Cue> sourceCues;
+    for (const auto& c : cues.cues())
+        if (c.playback.midiNote == fromNote)
+            sourceCues.push_back (c);
+    if (sourceCues.empty())
+        return false;
+
+    core::CueId last;
+    for (const auto& c : sourceCues)
+        if (const auto id = cues.addCue (c.source, c.range.start, c.range.end, sources.lengthOf (c.source)))
+        {
+            auto pb = c.playback;
+            pb.midiNote = -1; // the note is given after the collision check
+            cues.setPlayback (*id, pb);
+            cues.setName (*id, c.name.empty() ? std::string() : c.name + " copy");
+            cues.setColour (*id, c.colourArgb);
+            last = *id;
+        }
+    if (! last.isValid())
+        return false;
+
+    takeNoteFromOthers (last, toNote);
+    for (const auto& c : cues.cues()) // every copy gets the target note
+        if (before.find (c.id) == nullptr)
+        {
+            auto pb = c.playback;
+            pb.midiNote = toNote;
+            cues.setPlayback (c.id, pb);
+        }
+    selectedCue = last;
+    mappingMessage = "Pad copied as new cues. " + mappingMessage;
+    commitCueChange (std::move (before), "Duplicate pad");
+    return true;
+}
+
+void SampleXProcessor::loadFileToPad (const juce::File& file, int note)
+{
+    const auto id = sources.addSource (file);
+    if (! id.isValid())
+        return;
+    setActiveSource (id);
+    pendingPadLoads.emplace_back (id, note);
+    refreshStateCache();
+}
+
+std::optional<core::CueId> SampleXProcessor::addCueOnNote (core::SourceRange range, int note, int midiChannel)
 {
     endCueEditGesture();
     auto before = cues;
@@ -568,6 +759,7 @@ std::optional<core::CueId> SampleXProcessor::addCueOnNote (core::SourceRange ran
 
     auto pb = cues.find (*id)->playback;
     pb.midiNote = note;
+    pb.midiChannel = juce::jlimit (0, 16, midiChannel);
     cues.setPlayback (*id, pb);
     takeNoteFromOthers (*id, note);
     selectedCue = *id;
@@ -575,8 +767,28 @@ std::optional<core::CueId> SampleXProcessor::addCueOnNote (core::SourceRange ran
     return id;
 }
 
+void SampleXProcessor::armCreate (core::SourceRange range)
+{
+    if (range.isEmpty() || sources.lengthOf (activeSource) <= 0)
+    {
+        if (pendingCreate)
+        {
+            pendingCreate.reset();
+            learnArmed.store (learnTarget.isValid());
+            ++revision;
+        }
+        return;
+    }
+
+    learnTarget = {};
+    pendingCreate = range;
+    learnArmed.store (true);
+    ++revision;
+}
+
 void SampleXProcessor::armLearn (core::CueId id)
 {
+    pendingCreate.reset();
     learnTarget = cues.find (id) != nullptr ? id : core::CueId {};
     learnArmed.store (learnTarget.isValid());
     ++revision;
@@ -601,7 +813,7 @@ void SampleXProcessor::stopRecording()
     ++revision;
 }
 
-juce::AudioBuffer<float> SampleXProcessor::bounceCue (core::CueId id, double seconds, double& sampleRate) const
+juce::AudioBuffer<float> SampleXProcessor::bounceCue (core::CueId id, double seconds, double& sampleRate, bool repeat) const
 {
     sampleRate = currentSampleRate > 0.0 ? currentSampleRate : 48000.0;
     if (lastSnapshot == nullptr)
@@ -622,13 +834,14 @@ juce::AudioBuffer<float> SampleXProcessor::bounceCue (core::CueId id, double sec
     constexpr int block = 512, note = 60;
     const auto maxFrames = static_cast<int> (std::min (seconds, 600.0) * sampleRate);
     const bool loops = cue->playback.mode == core::PlayMode::loopHold || cue->playback.mode == core::PlayMode::loopToggle;
+    const auto limit = repeat || loops ? maxFrames : static_cast<int> (600.0 * sampleRate);
 
     // One pass (or the whole time for looping cues).
     std::vector<float> left, right;
     juce::AudioBuffer<float> chunk (2, block);
     engine->trigger (lastSnapshot.get(), *cue, 0, note, 1.0f);
     bool released = false;
-    for (int rendered = 0; rendered < maxFrames;)
+    for (int rendered = 0; rendered < limit;)
     {
         chunk.clear();
         engine->render (lastSnapshot.get(), chunk.getArrayOfWritePointers(), 2, block);
@@ -650,7 +863,7 @@ juce::AudioBuffer<float> SampleXProcessor::bounceCue (core::CueId id, double sec
         --len;
     if (len == 0)
         return {};
-    const auto passes = loops ? 1 : std::max<size_t> (1, (static_cast<size_t> (maxFrames) + len - 1) / len);
+    const auto passes = loops || ! repeat ? 1 : std::max<size_t> (1, (static_cast<size_t> (maxFrames) + len - 1) / len);
 
     juce::AudioBuffer<float> out (2, static_cast<int> (len * passes));
     for (size_t k = 0; k < passes; ++k)
@@ -665,6 +878,39 @@ juce::AudioBuffer<float> SampleXProcessor::bounceCue (core::CueId id, double sec
     fx.process (out, 2, out.getNumSamples(), { fxTape->get(), fxCrush->get(), fxFilter->get(), fxSpace->get() });
     out.applyGain (juce::Decibels::decibelsToGain (outputGain->get(), -48.0f));
     return out;
+}
+
+juce::File SampleXProcessor::resampleCue (core::CueId id)
+{
+    const auto* cue = cues.find (id);
+    const auto* slot = cue != nullptr ? sources.find (cue->source) : nullptr;
+    if (cue == nullptr || slot == nullptr || slot->asset == nullptr)
+        return {};
+
+    // Loops: hold one cycle of the cue's own length (at its speed), plus the release.
+    const double regionSeconds = static_cast<double> (cue->range.length()) / slot->asset->sampleRate();
+    double rate = 0.0;
+    const auto buffer = bounceCue (id, regionSeconds * 4.0 + cue->playback.releaseMs / 1000.0, rate, false);
+    if (buffer.getNumSamples() == 0)
+        return {};
+
+    auto folder = getExportFolder().getChildFile ("Resampled");
+    folder.createDirectory();
+    const auto base = juce::File::createLegalFileName (juce::File (slot->ref.path).getFileNameWithoutExtension()
+                                                      + " - cue " + juce::String (id.value) + " resampled");
+    auto file = folder.getNonexistentChildFile (base, ".wav", false);
+
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
+    const auto options = juce::AudioFormatWriterOptions {}.withSampleRate (rate).withNumChannels (2).withBitsPerSample (24);
+    auto writer = wav.createWriterFor (stream, options);
+    if (writer == nullptr)
+        return {};
+    writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+    writer.reset();
+
+    loadFile (file);
+    return file;
 }
 
 void SampleXProcessor::startPreview()
@@ -946,7 +1192,16 @@ void SampleXProcessor::handleNoteEvents()
         lastNoteOn[n] = juce::Time::getMillisecondCounter();
         ++revision;
 
-        if (learnTarget.isValid())
+        if (pendingCreate)
+        {
+            const auto range = *pendingCreate;
+            pendingCreate.reset();
+            learnArmed.store (false);
+
+            if (const auto id = addCueOnNote (range, ev.note, ev.channel))
+                createdByHold = *id;
+        }
+        else if (learnTarget.isValid())
         {
             const auto target = learnTarget;
             armLearn ({});
@@ -1030,6 +1285,34 @@ void SampleXProcessor::pollBackgroundWork()
         refreshStateCache(); // fingerprints become known once files are opened
     }
 
+    // Audio dropped on a pad: map the whole file once it is decoded.
+    for (auto it = pendingPadLoads.begin(); it != pendingPadLoads.end();)
+    {
+        const auto* slot = sources.find (it->first);
+        if (slot == nullptr || slot->status == SourceManager::Status::failed || slot->status == SourceManager::Status::missing)
+        {
+            it = pendingPadLoads.erase (it);
+            continue;
+        }
+        if (slot->asset == nullptr || ! slot->asset->isComplete())
+        {
+            ++it;
+            continue;
+        }
+        const auto [id, note] = *it;
+        it = pendingPadLoads.erase (it);
+        const auto previous = activeSource;
+        activeSource = id;
+        addCueOnNote ({ 0, slot->asset->lengthInFrames() }, note);
+        activeSource = previous;
+    }
+
+    if (mediaPrinter.poll())
+    {
+        rebuildInstrument(); // a Source DNA print is ready
+        ++revision;
+    }
+
     if (heritagePrinter.poll())
     {
         rebuildInstrument(); // a Heritage print is ready
@@ -1067,6 +1350,7 @@ void SampleXProcessor::refreshStateCache()
     lastSavedOutputDb = state.outputDb;
     lastSavedPitch = state.globalPitch;
     lastSavedFine = state.globalFine;
+    state.media = mediaDna;
     state.fxTape = fxTape->get();
     state.fxCrush = fxCrush->get();
     state.fxFilter = fxFilter->get();
@@ -1091,6 +1375,7 @@ void SampleXProcessor::applyState (const ProjectState& state)
     *outputGain = state.outputDb;
     *globalPitch = state.globalPitch;
     *globalFine = state.globalFine;
+    mediaDna = state.media;
     *fxTape = state.fxTape;
     *fxCrush = state.fxCrush;
     *fxFilter = state.fxFilter;

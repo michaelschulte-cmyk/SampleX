@@ -276,7 +276,25 @@ void WaveformView::paint (juce::Graphics& g)
             drawChannel (g, lane, ch, range, theme::textOnDark.withAlpha (0.85f));
         }
 
+        drawGrid (g);
         drawCues (g);
+
+        // Hold. Press. Play.: show where the cue will go and what to do.
+        if (createByHold && processor.isCreateArmed())
+        {
+            const auto r = selection && ! selection->isEmpty() ? *selection : holdRange (dragAnchor);
+            const float x0 = positionToX (static_cast<double> (r.start)), x1 = positionToX (static_cast<double> (r.end));
+            g.setColour (theme::ledAmber.withAlpha (0.18f));
+            g.fillRect (juce::Rectangle<float> (x0, static_cast<float> (mainArea.getY()), juce::jmax (2.0f, x1 - x0), static_cast<float> (mainArea.getHeight())));
+            g.setColour (theme::ledAmber);
+            g.drawVerticalLine (juce::roundToInt (x0), static_cast<float> (mainArea.getY()), static_cast<float> (mainArea.getBottom()));
+            g.setFont (theme::label (14.0f));
+            const auto label = juce::Rectangle<float> (x0 + 6.0f, static_cast<float> (mainArea.getY()) + 6.0f, 230.0f, 22.0f);
+            g.setColour (theme::panelWell.withAlpha (0.85f));
+            g.fillRoundedRectangle (label, 4.0f);
+            g.setColour (theme::ledAmber);
+            g.drawText ("PRESS A KEY OR PAD TO MAP", label, juce::Justification::centred);
+        }
 
         // SmartCut preview.
         if (cutPreviewRange)
@@ -685,8 +703,11 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
         else
         {
             dragMode = DragMode::select;
-            dragAnchor = juce::jlimit<core::SamplePosition> (0, sourceLength(), xToPosition (static_cast<float> (e.x)));
+            dragAnchor = snapPosition (juce::jlimit<core::SamplePosition> (0, sourceLength(), xToPosition (static_cast<float> (e.x))));
             selection.reset();
+            // Hold. Press. Play.: while held, the next key or pad makes a cue here.
+            processor.armCreate (holdRange (dragAnchor));
+            createByHold = processor.isCreateArmed();
             repaint();
         }
     }
@@ -715,8 +736,11 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
         }
         case DragMode::select:
         {
-            const auto pos = juce::jlimit<core::SamplePosition> (0, len, xToPosition (static_cast<float> (e.x)));
+            snapBypass = e.mods.isCommandDown();
+            const auto pos = juce::jlimit<core::SamplePosition> (0, len, snapPosition (xToPosition (static_cast<float> (e.x))));
             selection = core::makeValidRange (dragAnchor, pos, len);
+            if (createByHold && selection && ! selection->isEmpty())
+                processor.armCreate (*selection); // hold a dragged range and press: that range becomes the cue
             break;
         }
         case DragMode::cueBar:
@@ -754,7 +778,9 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
         case DragMode::cueEnd:
         case DragMode::cueMove:
         {
-            const auto pos = juce::jlimit<core::SamplePosition> (0, len, xToPosition (static_cast<float> (e.x)));
+            snapBypass = e.mods.isCommandDown();
+            const auto raw = juce::jlimit<core::SamplePosition> (0, len, xToPosition (static_cast<float> (e.x)));
+            const auto pos = dragMode == DragMode::cueMove ? raw : snapPosition (raw);
             auto r = editOriginal;
 
             if (dragMode == DragMode::cueStart)
@@ -763,7 +789,9 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
                 r.end = juce::jlimit<core::SamplePosition> (r.start + 1, len, pos);
             else
             {
-                const auto start = juce::jlimit<core::SamplePosition> (0, len - editOriginal.length(), editOriginal.start + (pos - dragAnchor));
+                // A move snaps its start.
+                const auto wanted = editOriginal.start + (raw - dragAnchor);
+                const auto start = juce::jlimit<core::SamplePosition> (0, len - editOriginal.length(), snapPosition (wanted));
                 r = { start, start + editOriginal.length() };
             }
 
@@ -781,6 +809,10 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
 
 void WaveformView::mouseUp (const juce::MouseEvent&)
 {
+    snapBypass = false;
+    if (createByHold && processor.isCreateArmed())
+        processor.armCreate ({}); // released without pressing a key
+    createByHold = false;
     if (dragMode == DragMode::cueStart || dragMode == DragMode::cueEnd || dragMode == DragMode::cueMove)
         processor.endCueEditGesture(); // one undo step for the whole drag
 
@@ -845,6 +877,170 @@ void WaveformView::filesDropped (const juce::StringArray& files, int, int)
             processor.loadFile (file);
     }
 
+    repaint();
+}
+
+} // namespace samplex
+
+
+namespace samplex
+{
+
+void WaveformView::setAnalysis (const std::optional<core::SampleAnalysis>& a)
+{
+    std::size_t sig = 0;
+    if (a)
+        sig = std::hash<double>{} (a->bpm) ^ (a->hits.size() * 2654435761u) ^ std::hash<std::int64_t>{} (a->range.end) ^ (std::hash<std::int64_t>{} (a->firstBeat) << 1);
+    if (sig == analysisSignature)
+        return;
+    analysisSignature = sig;
+    transients.clear();
+    beatFrames = 0.0;
+    firstBeat = 0;
+    if (a)
+    {
+        for (const auto& h : a->hits)
+            transients.push_back (h.position);
+        if (a->bpm > 0.0 && a->beatFrames > 0.0)
+        {
+            beatFrames = a->beatFrames;
+            firstBeat = a->firstBeat;
+        }
+    }
+    repaint();
+}
+
+core::SamplePosition WaveformView::snapPosition (core::SamplePosition pos, float maxPixels) const
+{
+    if (snap == Snap::off || snapBypass)
+        return pos;
+
+    const double framesPerPixel = static_cast<double> (viewLength) / static_cast<double> (juce::jmax (1, mainArea.getWidth()));
+    const auto reach = static_cast<core::SamplePosition> (std::max (1.0, framesPerPixel * maxPixels));
+
+    if (snap == Snap::transient)
+    {
+        core::SamplePosition best = pos, bestDist = reach + 1;
+        for (const auto t : transients)
+            if (const auto d = std::abs (t - pos); d < bestDist)
+            {
+                best = t;
+                bestDist = d;
+            }
+        return best;
+    }
+
+    if (snap == Snap::beat)
+    {
+        if (beatFrames <= 0.0)
+            return pos;
+        // Quarter beats when zoomed in far enough to tell them apart, else beats.
+        const double step = framesPerPixel * 12.0 < beatFrames / 4.0 ? beatFrames / 4.0 : beatFrames;
+        const double k = std::round ((static_cast<double> (pos - firstBeat)) / step);
+        const auto g = firstBeat + static_cast<core::SamplePosition> (std::llround (k * step));
+        return std::abs (g - pos) <= reach ? juce::jmax<core::SamplePosition> (0, g) : pos;
+    }
+
+    // Zero crossing: nearest sign change on the first channel, at most 5 ms or the reach away.
+    const auto* slot = processor.getActiveSlot();
+    if (slot == nullptr || slot->asset == nullptr)
+        return pos;
+    const auto& asset = *slot->asset;
+    const auto avail = asset.framesAvailable();
+    const auto limit = std::min<core::SamplePosition> (reach, static_cast<core::SamplePosition> (asset.sampleRate() * 0.005));
+    const float* x = asset.channel (0);
+    for (core::SamplePosition d = 0; d <= limit; ++d)
+        for (const auto c : { pos - d, pos + d })
+            if (c > 0 && c < avail && ((x[c - 1] <= 0.0f && x[c] > 0.0f) || (x[c - 1] >= 0.0f && x[c] < 0.0f)))
+                return c;
+    return pos;
+}
+
+void WaveformView::drawGrid (juce::Graphics& g)
+{
+    const float top = static_cast<float> (mainArea.getY()), bottom = static_cast<float> (mainArea.getBottom());
+    const double framesPerPixel = static_cast<double> (viewLength) / static_cast<double> (juce::jmax (1, mainArea.getWidth()));
+
+    // Beat and bar grid from the measured tempo (4/4 assumed; the first strong hit is beat 1).
+    if (beatFrames > 0.0 && beatFrames / framesPerPixel > 4.0)
+    {
+        const auto first = static_cast<long> (std::floor (static_cast<double> (viewStart - firstBeat) / beatFrames));
+        const auto last = static_cast<long> (std::ceil (static_cast<double> (viewStart + viewLength - firstBeat) / beatFrames));
+        g.setFont (theme::value (11.0f));
+        for (long b = first; b <= last; ++b)
+        {
+            const double pos = static_cast<double> (firstBeat) + static_cast<double> (b) * beatFrames;
+            if (pos < static_cast<double> (viewStart) || pos > static_cast<double> (viewStart + viewLength))
+                continue;
+            const float x = positionToX (pos);
+            const bool bar = (b % 4 + 4) % 4 == 0;
+            g.setColour (theme::textOnDark.withAlpha (bar ? 0.22f : 0.08f));
+            g.drawVerticalLine (juce::roundToInt (x), top, bottom);
+            if (bar && b >= 0)
+            {
+                g.setColour (theme::textOnDarkMuted);
+                g.drawText (juce::String (b / 4 + 1), juce::Rectangle<float> (x + 3.0f, top + 2.0f, 30.0f, 12.0f), juce::Justification::centredLeft);
+            }
+        }
+    }
+
+    // Transient markers: the hits the analysis actually found.
+    if (! transients.empty())
+    {
+        g.setColour (theme::ledAmber.withAlpha (snap == Snap::transient ? 0.75f : 0.4f));
+        for (const auto t : transients)
+        {
+            if (t < viewStart || t > viewStart + viewLength)
+                continue;
+            const float x = positionToX (static_cast<double> (t));
+            juce::Path tri;
+            tri.addTriangle (x - 3.5f, bottom - 1.0f, x + 3.5f, bottom - 1.0f, x, bottom - 7.0f);
+            g.fillPath (tri);
+        }
+    }
+}
+
+} // namespace samplex
+
+
+namespace samplex
+{
+
+core::SourceRange WaveformView::holdRange (core::SamplePosition pos) const
+{
+    const auto len = sourceLength();
+    if (len <= 0)
+        return {};
+    const auto* slot = processor.getActiveSlot();
+    const double rate = slot != nullptr && slot->asset != nullptr ? slot->asset->sampleRate() : 48000.0;
+    const auto half = static_cast<core::SamplePosition> (rate * 0.5);
+    pos = juce::jlimit<core::SamplePosition> (0, len - 1, pos);
+
+    core::SamplePosition end = pos + half;
+    switch (holdLength)
+    {
+        case HoldLength::nextHit:
+        {
+            const auto minGap = static_cast<core::SamplePosition> (rate * 0.03);
+            core::SamplePosition next = -1;
+            for (const auto t : transients)
+                if (t > pos + minGap && (next < 0 || t < next))
+                    next = t;
+            end = next > 0 ? next : (beatFrames > 0.0 ? pos + static_cast<core::SamplePosition> (beatFrames) : pos + half);
+            break;
+        }
+        case HoldLength::beat:  end = pos + (beatFrames > 0.0 ? static_cast<core::SamplePosition> (beatFrames) : half); break;
+        case HoldLength::bar:   end = pos + (beatFrames > 0.0 ? static_cast<core::SamplePosition> (4.0 * beatFrames) : 4 * half); break;
+        case HoldLength::halfSecond: break;
+    }
+    return { pos, juce::jlimit<core::SamplePosition> (pos + 1, len, end) };
+}
+
+void WaveformView::holdCreated()
+{
+    createByHold = false;
+    selection.reset();
+    dragMode = DragMode::none;
     repaint();
 }
 
