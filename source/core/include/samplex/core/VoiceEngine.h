@@ -61,6 +61,10 @@ struct InstrumentSnapshot
     PlayableCue audition;
 
     KeyMode keyMode = KeyMode::slice;
+    /** Flip Studio preview: an offline render of a concept, played on an internal note. */
+    bool hasConceptPreview = false;
+    PlayableCue conceptPreview;
+
     bool hasChromatic = false;
     PlayableCue chromatic;   // its playback.midiNote is the root key (60 if unmapped)
 

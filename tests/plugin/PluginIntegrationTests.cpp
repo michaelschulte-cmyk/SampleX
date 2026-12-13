@@ -1234,7 +1234,8 @@ TEST_CASE ("Flip turns a drum loop into a kit on the pads in one undo step", "[p
 
     flip.setSeed (5);
     flip.setAlgorithm (core::FlipAlgorithm::drumKit);
-    const int made = flip.generate();
+    REQUIRE (flip.generate() == FlipPanel::numConcepts);
+    const int made = flip.applyConcept (0);
     INFO (flip.getSummary());
     CHECK (made >= 8);
 
@@ -1345,7 +1346,8 @@ TEST_CASE ("whole sample plays, recordings and cue loops export for Suno", "[plu
     flip.analyseSynchronously();
     flip.setSeed (3);
     flip.setAlgorithm (core::FlipAlgorithm::drumKit);
-    REQUIRE (flip.generate() >= 8);
+    REQUIRE (flip.generate() == FlipPanel::numConcepts);
+    REQUIRE (flip.applyConcept (0) >= 8);
 
     // Record two seconds of pad playing.
     REQUIRE (p.startRecording());
@@ -1656,4 +1658,103 @@ TEST_CASE ("pads swap, duplicate, take dropped audio and batch edit", "[plugin][
             }
     }
     CHECK (mapped);
+}
+
+TEST_CASE ("Flip Studio: four concepts, preview without touching the pads, lock, partial apply, MIDI", "[plugin][flip][gui]")
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    SampleXProcessor p;
+    p.loadFile (writeDrumLoop ("studio_loop.wav"));
+    REQUIRE (waitForAsset (p) != nullptr);
+    p.prepareToPlay (44100.0, 512);
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    auto* ed = dynamic_cast<SampleXEditor*> (editor.get());
+    REQUIRE (ed != nullptr);
+    editor->setSize (SampleXEditor::baseWidth, SampleXEditor::baseHeight);
+    auto& flip = ed->getFlipPanel();
+    flip.analyseSynchronously();
+    flip.setSeed (9);
+    flip.setVibe (core::FlipVibe::boomBap);
+    REQUIRE (flip.generate() == FlipPanel::numConcepts);
+    const auto& concepts = flip.getConcepts();
+    REQUIRE (concepts.size() == 4);
+    std::vector<juce::String> titles;
+    for (const auto& c : concepts)
+    {
+        CHECK (juce::String (c.title).startsWith ("Boom Bap"));
+        CHECK_FALSE (juce::String (c.title).containsIgnoreCase ("AI"));
+        titles.push_back (c.title);
+    }
+
+    // Preview: the render has sound and the pads stay empty.
+    const auto cuesBefore = p.getCues().size();
+    double rate = 0.0;
+    const auto render = p.renderFlip (concepts[0], 0.5, rate);
+    CHECK (render.getNumSamples() > static_cast<int> (rate * 0.5));
+    CHECK (render.getMagnitude (0, 0, render.getNumSamples()) > 0.05f);
+    flip.previewConcept (0);
+    CHECK (p.isFlipPreviewing());
+    juce::AudioBuffer<float> buffer (2, 512);
+    juce::MidiBuffer midi;
+    float peak = 0.0f;
+    for (int b = 0; b < 40; ++b)
+    {
+        buffer.clear();
+        p.processBlock (buffer, midi);
+        peak = std::max (peak, buffer.getMagnitude (0, 0, 512));
+    }
+    CHECK (peak > 0.02f);
+    CHECK (p.getCues().size() == cuesBefore);
+    p.stopFlipPreview();
+
+    // Lock concept 2, generate again: it stays, the others are new.
+    const auto lockedTitle = concepts[1].title;
+    const auto lockedFirst = concepts[1].cues.front().range;
+    flip.toggleLock (1);
+    REQUIRE (flip.generate() == 4);
+    CHECK (flip.getConcepts()[1].title == lockedTitle);
+    CHECK (flip.getConcepts()[1].cues.front().range == lockedFirst);
+
+    // Partial apply: only checked pads, one undo step.
+    const auto& c1 = flip.getConcepts()[1];
+    REQUIRE (c1.cues.size() >= 3);
+    for (const auto& c : c1.cues)
+        flip.setPadChecked (1, c.pad, false);
+    flip.setPadChecked (1, c1.cues[0].pad, true);
+    flip.setPadChecked (1, c1.cues[1].pad, true);
+    CHECK (flip.applyConcept (1, true) == 2);
+    CHECK (p.getCues().size() == cuesBefore + 2);
+    REQUIRE (p.undo());
+    CHECK (p.getCues().size() == cuesBefore);
+    CHECK (flip.applyConcept (1) == static_cast<int> (c1.cues.size()));
+
+    // MIDI pattern: each pad once, on the bank's notes.
+    const auto file = flip.exportMidi (1);
+    REQUIRE (file.existsAsFile());
+    juce::MidiFile mf;
+    juce::FileInputStream in (file);
+    REQUIRE (mf.readFrom (in));
+    int notes = 0;
+    for (int t = 0; t < mf.getNumTracks(); ++t)
+        for (const auto* e : *mf.getTrack (t))
+            if (e->message.isNoteOn())
+            {
+                ++notes;
+                CHECK (e->message.getNoteNumber() >= 36);
+                CHECK (e->message.getNoteNumber() < 52);
+            }
+    CHECK (notes == static_cast<int> (c1.cues.size()));
+    file.deleteFile();
+
+    ed->toggleFlip();
+    auto image = editor->createComponentSnapshot (editor->getLocalBounds());
+    if (auto outPath = juce::SystemStats::getEnvironmentVariable ("SAMPLEX_SNAPSHOT", {}); outPath.isNotEmpty())
+    {
+        juce::File out (outPath.replace (".png", "-studio.png"));
+        out.deleteFile();
+        juce::FileOutputStream stream (out);
+        juce::PNGImageFormat().writeImageToStream (image, stream);
+    }
+    p.releaseResources();
 }

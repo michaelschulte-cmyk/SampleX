@@ -338,3 +338,82 @@ TEST_CASE ("key chops play the phrase on the minor scale", "[flip]")
     for (const auto& c : f.cues)
         CHECK (c.playback.pitchSemitones == expected[c.pad]);
 }
+
+TEST_CASE ("Flip Studio concepts: every vibe gives distinct, valid concepts; lock and preserve key", "[flip]")
+{
+    const double rate = 44100.0;
+    for (const bool drums : { true, false })
+    {
+        const auto x = drums ? drumLoop (96.0, rate) : chords (rate);
+        const auto a = makeAsset (x, rate);
+        const auto an = analyseSample (*a, { 0, static_cast<SamplePosition> (x.size()) });
+
+        for (int v = 0; v < numFlipVibes; ++v)
+        {
+            FlipSettings s;
+            s.vibe = static_cast<FlipVibe> (v);
+            s.density = 1.0f;
+            s.variation = 0.5f;
+            s.seed = 11;
+            const auto concepts = generateConcepts (*a, an, s, 4);
+            REQUIRE (concepts.size() == 4);
+
+            std::vector<FlipAlgorithm> used;
+            for (const auto& f : concepts)
+            {
+                INFO (flipVibeInfo (s.vibe).name << " / " << f.title << ": " << f.summary);
+                CHECK (f.cues.size() >= 2);
+                CHECK (f.vibe == s.vibe);
+                CHECK (! f.title.empty());
+                for (const auto& c : f.cues)
+                {
+                    CHECK (c.playback.mode == PlayMode::gate);
+                    CHECK (c.range.end <= an.range.end);
+                    CHECK (c.pad < 16);
+                }
+                if (std::find (used.begin(), used.end(), f.used) == used.end())
+                    used.push_back (f.used);
+            }
+            INFO (flipVibeInfo (s.vibe).name);
+            CHECK (used.size() >= 3); // concepts are different techniques, not re-rolls
+
+            // Same seed, same concepts.
+            const auto again = generateConcepts (*a, an, s, 4);
+            for (size_t k = 0; k < 4; ++k)
+            {
+                REQUIRE (again[k].cues.size() == concepts[k].cues.size());
+                for (size_t i = 0; i < again[k].cues.size(); ++i)
+                    CHECK (again[k].cues[i].range == concepts[k].cues[i].range);
+            }
+
+            // Lock: a kept concept comes back unchanged, the others change.
+            s.seed = 12345;
+            const auto rerolled = generateConcepts (*a, an, s, 4, { nullptr, &concepts[1], nullptr, nullptr });
+            REQUIRE (rerolled[1].cues.size() == concepts[1].cues.size());
+            for (size_t i = 0; i < rerolled[1].cues.size(); ++i)
+                CHECK (rerolled[1].cues[i].range == concepts[1].cues[i].range);
+            CHECK (rerolled[1].title == concepts[1].title);
+        }
+
+        // Preserve key: only octave shifts outside Key chops.
+        FlipSettings s;
+        s.variation = 1.0f;
+        s.density = 1.0f;
+        s.preserveKey = true;
+        for (int algo = 1; algo < numFlipAlgorithms; ++algo)
+        {
+            s.algorithm = static_cast<FlipAlgorithm> (algo);
+            if (s.algorithm == FlipAlgorithm::keyChops)
+                continue;
+            for (std::uint32_t seed = 1; seed < 6; ++seed)
+            {
+                s.seed = seed;
+                for (const auto& c : generateFlip (*a, an, s).cues)
+                {
+                    INFO (flipAlgorithmName (s.algorithm) << " pitch " << c.playback.pitchSemitones);
+                    CHECK (std::fmod (std::abs (c.playback.pitchSemitones), 12.0f) == 0.0f);
+                }
+            }
+        }
+    }
+}

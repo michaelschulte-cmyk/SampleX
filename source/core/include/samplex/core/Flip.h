@@ -2,6 +2,7 @@
 
 #include "samplex/core/Analysis.h"
 #include "samplex/core/Cue.h"
+#include "samplex/core/SourceDna.h"
 
 #include <cstdint>
 #include <string>
@@ -25,9 +26,32 @@ enum class FlipAlgorithm : std::uint8_t
     rearrange,   // 1/8-note slices, rearranged, some reversed (break and groove flips)
     pitchedUp,   // phrases pitched up 3 - 7 semitones on tape (sped-up soul)
     pitchedDown, // phrases pitched down 3 - 5 semitones on tape (slowed, darker)
+    halfSpeed,   // phrases an octave down on tape: half speed, twice as long
+    doubleSpeed, // phrases an octave up on tape: double speed
+    shortChops,  // 1/4 - 1/2 beat phrase chops, mono (vocal-style chops; no vocal detection)
+    hybrid,      // kicks and snares on pads 1-8, melodic phrases on pads 9-16
 };
 
-inline constexpr int numFlipAlgorithms = 10;
+inline constexpr int numFlipAlgorithms = 14;
+
+/** Vibes: a recipe of techniques, sampling machine and recording medium per musical
+    direction. The recipes are SampleX's own rules, informed by public producer guides
+    (docs/FLIP_ENGINE.md); they are starting points, not genre detection. */
+enum class FlipVibe : std::uint8_t
+{
+    any, goldenEra, boomBap, darkTrap, neoSoul, rnb, loFi, house, cinematic, experimental
+};
+
+inline constexpr int numFlipVibes = 10;
+
+struct FlipVibeInfo
+{
+    const char* name;
+    const char* summary;
+    MediaType media;   // suggested recording medium (Source DNA), only applied on request
+};
+
+[[nodiscard]] FlipVibeInfo flipVibeInfo (FlipVibe) noexcept;
 
 [[nodiscard]] const char* flipAlgorithmName (FlipAlgorithm) noexcept;
 
@@ -38,6 +62,8 @@ struct FlipSettings
     float variation = 0.3f;  // 0..1: pitch/reverse variants, randomness of the choice; above
                              // 0.5 a flip may get one vintage (Heritage) character
     std::uint32_t seed = 1;
+    FlipVibe vibe = FlipVibe::any;
+    bool preserveKey = false;  // only octave shifts (and the in-key steps of Key chops)
 };
 
 struct FlipCue
@@ -55,9 +81,18 @@ struct FlipResult
     HeritageModel character = HeritageModel::off; // vintage character given to every cue, if any
     std::vector<FlipCue> cues;
     std::string summary;     // one line for the UI, honest about what was found
+    FlipVibe vibe = FlipVibe::any;
+    MediaType media = MediaType::clean; // the vibe's suggested medium
+    std::string title;       // short concept name, e.g. "Boom Bap: Stabs, Heritage 60"
 };
 
 [[nodiscard]] FlipResult generateFlip (const AudioAsset&, const SampleAnalysis&, const FlipSettings&);
+
+/** Several distinct flips at once (Flip Studio): each concept uses a different technique of
+    the vibe's recipe (and its own seed and machine). A locked concept is passed back
+    unchanged in `keep` (same index); the others are regenerated. Reproducible per seed. */
+[[nodiscard]] std::vector<FlipResult> generateConcepts (const AudioAsset&, const SampleAnalysis&, const FlipSettings&,
+                                                        int count = 4, const std::vector<const FlipResult*>& keep = {});
 
 /** Small portable PRNG (xorshift32), so flips are reproducible across compilers. */
 struct FlipRandom

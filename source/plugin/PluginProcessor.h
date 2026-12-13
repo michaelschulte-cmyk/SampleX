@@ -187,6 +187,18 @@ public:
         cues are new cues of the active source. Returns how many were made. */
     int applyFlip (const core::FlipResult& flip, int bank = 0);
 
+    /** Flip Studio preview: renders the concept's pads one after another (one step each, as
+        they would sound: pitch, reverse, sampling machine, Source DNA) offline and plays it.
+        Nothing on the pads changes. Returns the length in seconds (0 if nothing to play). */
+    double previewFlip (const core::FlipResult& flip, double stepSeconds);
+    void stopFlipPreview();
+    [[nodiscard]] bool isFlipPreviewing() const noexcept;
+    /** The offline render previewFlip plays (for tests and export). */
+    [[nodiscard]] juce::AudioBuffer<float> renderFlip (const core::FlipResult& flip, double stepSeconds, double& sampleRate) const;
+    /** Writes a MIDI file that plays the concept's pads once each, a quarter note apart, at
+        the tempo, on the notes of the bank. In the export folder's "Flips" folder. */
+    juce::File exportFlipMidi (const core::FlipResult& flip, int bank, double bpm) const;
+
     // Source DNA (virtual recording medium, before Heritage) ---------------------------
     /** One medium for all sources. Rendered offline per source; until the print is ready the
         original plays. Part of the project, one undo-free setting like the master effects. */
@@ -277,7 +289,7 @@ private:
 
     struct GuiEvent
     {
-        enum class Type : std::uint8_t { noteOn, noteOff, chopStart, chopStop, previewStart, previewStop } type = Type::noteOn;
+        enum class Type : std::uint8_t { noteOn, noteOff, chopStart, chopStop, previewStart, previewStop, conceptStart, conceptStop } type = Type::noteOn;
         int note = 0;
         float velocity = 0.0f;
     };
@@ -294,6 +306,7 @@ private:
     static constexpr int padChannel = 1;
     static constexpr int chopNote = -2;
     static constexpr int previewNote = -3;
+    static constexpr int conceptNote = -4;
 
     SourceManager sources;
     core::RealtimeExchange<core::InstrumentSnapshot> instrument; // message thread → audio thread
@@ -340,6 +353,8 @@ private:
     MasterFx masterFx;
     OutputRecorder recorder;
     std::shared_ptr<const core::InstrumentSnapshot> lastSnapshot; // message thread copy for offline bounces
+    core::AudioAssetPtr conceptAsset;   // Flip Studio preview render
+    juce::uint32 conceptEndsAt = 0;     // ms counter
     std::array<float, 4> lastSavedFx {};
     juce::SmoothedValue<float> gainSmoother { 1.0f };
     double currentSampleRate = 48000.0;

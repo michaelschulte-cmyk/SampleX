@@ -134,6 +134,12 @@ void SampleXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 startedPreview = true;
                 break;
             case GuiEvent::Type::previewStop: voices.noteOff (internalChannel, previewNote); break;
+            case GuiEvent::Type::conceptStart:
+                voices.noteOff (internalChannel, conceptNote);
+                if (snapshot != nullptr && snapshot->hasConceptPreview)
+                    voices.trigger (snapshot, snapshot->conceptPreview, internalChannel, conceptNote, 1.0f);
+                break;
+            case GuiEvent::Type::conceptStop: voices.noteOff (internalChannel, conceptNote); break;
         }
     }
 
@@ -359,6 +365,16 @@ void SampleXProcessor::rebuildInstrument()
     {
         snap->hasChromatic = true;
         snap->chromatic = playable (*c);
+    }
+
+    if (conceptAsset != nullptr)
+    {
+        snap->sources.push_back ({ conceptAsset->id(), conceptAsset });
+        snap->hasConceptPreview = true;
+        snap->conceptPreview.source = conceptAsset->id();
+        snap->conceptPreview.range = { 0, conceptAsset->lengthInFrames() };
+        snap->conceptPreview.playback.mode = core::PlayMode::gate;
+        snap->conceptPreview.playback.releaseMs = 30.0f;
     }
 
     heritagePrinter.retain (heritageCues);
@@ -910,6 +926,148 @@ juce::File SampleXProcessor::resampleCue (core::CueId id)
     writer.reset();
 
     loadFile (file);
+    return file;
+}
+
+juce::AudioBuffer<float> SampleXProcessor::renderFlip (const core::FlipResult& flip, double stepSeconds, double& sampleRate) const
+{
+    sampleRate = currentSampleRate > 0.0 ? currentSampleRate : 48000.0;
+    if (lastSnapshot == nullptr || flip.cues.empty())
+        return {};
+    const auto* source = lastSnapshot->findAsset (activeSource); // the Source DNA print, if any
+    if (source == nullptr || ! source->isComplete())
+        return {};
+
+    // A private snapshot: the live sources plus the concept's cues (and their Heritage prints).
+    auto snap = std::make_shared<core::InstrumentSnapshot>();
+    snap->sources = lastSnapshot->sources;
+    std::vector<core::FlipCue> ordered (flip.cues.begin(), flip.cues.end());
+    std::sort (ordered.begin(), ordered.end(), [] (const auto& x, const auto& y) { return x.pad < y.pad; });
+    std::uint64_t printId = (std::uint64_t { 1 } << 62) + 1000;
+    for (const auto& fc : ordered)
+    {
+        core::PlayableCue pc;
+        pc.id = core::CueId { static_cast<std::uint64_t> (fc.pad + 1) };
+        pc.source = activeSource;
+        pc.range = fc.range;
+        pc.playback = fc.playback;
+        pc.playback.mode = core::PlayMode::gate;
+        if (fc.playback.heritage.isActive())
+        {
+            auto print = core::heritage::render (*source, fc.range, fc.playback.heritage, core::AssetId { printId++ });
+            if (print.asset != nullptr)
+            {
+                snap->sources.push_back ({ print.asset->id(), print.asset });
+                pc.source = print.asset->id();
+                pc.range = { 0, print.asset->lengthInFrames() };
+                pc.heritagePrint = true;
+            }
+        }
+        snap->cues.push_back (pc);
+    }
+
+    auto engine = std::make_unique<core::VoiceEngine>();
+    engine->prepare (sampleRate);
+    engine->setTempo (getHostTempo());
+    engine->setGlobalPitch (static_cast<double> (globalPitch->get()) + static_cast<double> (globalFine->get()) / 100.0);
+
+    const int step = juce::jmax (256, static_cast<int> (juce::jlimit (0.15, 2.0, stepSeconds) * sampleRate));
+    const int hold = static_cast<int> (step * 0.92);
+    const int total = step * static_cast<int> (snap->cues.size()) + static_cast<int> (0.4 * sampleRate);
+    juce::AudioBuffer<float> out (2, total);
+    out.clear();
+    constexpr int block = 256;
+    float* ptrs[2] {};
+    for (int pos = 0, k = 0; pos < total; pos += block)
+    {
+        // Note-ons and offs land on block starts (about 5 ms grid; good enough for a preview).
+        while (k < static_cast<int> (snap->cues.size()) && k * step <= pos)
+        {
+            engine->trigger (snap.get(), snap->cues[static_cast<size_t> (k)], 0, 36 + k, 1.0f);
+            ++k;
+        }
+        for (int j = 0; j < k; ++j)
+            if (j * step + hold <= pos && j * step + hold > pos - block)
+                engine->noteOff (0, 36 + j);
+        const int n = juce::jmin (block, total - pos);
+        ptrs[0] = out.getWritePointer (0, pos);
+        ptrs[1] = out.getWritePointer (1, pos);
+        engine->render (snap.get(), ptrs, 2, n);
+    }
+    return out;
+}
+
+double SampleXProcessor::previewFlip (const core::FlipResult& flip, double stepSeconds)
+{
+    stopFlipPreview();
+    double rate = 0.0;
+    const auto buffer = renderFlip (flip, stepSeconds, rate);
+    if (buffer.getNumSamples() == 0)
+        return 0.0;
+
+    static std::uint64_t counter = 0;
+    auto asset = std::make_shared<core::AudioAsset> (core::AssetId { (std::uint64_t { 1 } << 62) + (++counter % 1000) }, 2,
+                                                     buffer.getNumSamples(), rate, std::string {});
+    for (int ch = 0; ch < 2; ++ch)
+        std::copy (buffer.getReadPointer (ch), buffer.getReadPointer (ch) + buffer.getNumSamples(), asset->writePointer (ch));
+    asset->publishFrames (buffer.getNumSamples());
+    conceptAsset = std::move (asset);
+    rebuildInstrument();
+    guiToAudio.push ({ GuiEvent::Type::conceptStart, 0, 1.0f });
+    const double seconds = buffer.getNumSamples() / rate;
+    conceptEndsAt = juce::Time::getMillisecondCounter() + static_cast<juce::uint32> (seconds * 1000.0);
+    ++revision;
+    return seconds;
+}
+
+void SampleXProcessor::stopFlipPreview()
+{
+    if (conceptAsset == nullptr)
+        return;
+    guiToAudio.push ({ GuiEvent::Type::conceptStop, 0, 0.0f });
+    conceptEndsAt = 0;
+    ++revision;
+}
+
+bool SampleXProcessor::isFlipPreviewing() const noexcept
+{
+    return conceptEndsAt != 0 && juce::Time::getMillisecondCounter() < conceptEndsAt;
+}
+
+juce::File SampleXProcessor::exportFlipMidi (const core::FlipResult& flip, int bank, double bpm) const
+{
+    if (flip.cues.empty())
+        return {};
+    bpm = bpm > 0.0 ? bpm : 90.0;
+    constexpr int ppq = 960;
+    juce::MidiMessageSequence seq;
+    seq.addEvent (juce::MidiMessage::tempoMetaEvent (static_cast<int> (60'000'000.0 / bpm)), 0.0);
+    seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0.0);
+    std::vector<int> pads;
+    for (const auto& c : flip.cues)
+        pads.push_back (c.pad);
+    std::sort (pads.begin(), pads.end());
+    for (size_t i = 0; i < pads.size(); ++i)
+    {
+        const int note = juce::jlimit (0, 127, 36 + 16 * bank + pads[i]);
+        const double t = static_cast<double> (i) * ppq;
+        seq.addEvent (juce::MidiMessage::noteOn (1, note, static_cast<juce::uint8> (100)), t);
+        seq.addEvent (juce::MidiMessage::noteOff (1, note), t + ppq * 0.9);
+    }
+    seq.updateMatchedPairs();
+    juce::MidiFile midi;
+    midi.setTicksPerQuarterNote (ppq);
+    midi.addTrack (seq);
+
+    const auto* slot = sources.find (activeSource);
+    const auto base = slot != nullptr ? juce::File (slot->ref.path).getFileNameWithoutExtension() : juce::String ("Flip");
+    auto folder = getExportFolder().getChildFile ("Flips");
+    folder.createDirectory();
+    auto name = juce::File::createLegalFileName (base + " - " + juce::String (flip.title) + ".mid");
+    auto file = folder.getNonexistentChildFile (juce::File::createLegalFileName (name).upToLastOccurrenceOf (".mid", false, false), ".mid", false);
+    juce::FileOutputStream stream (file);
+    if (! stream.openedOk() || ! midi.writeTo (stream))
+        return {};
     return file;
 }
 

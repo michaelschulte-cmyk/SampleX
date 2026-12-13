@@ -28,8 +28,30 @@ const char* flipAlgorithmName (FlipAlgorithm a) noexcept
         case FlipAlgorithm::rearrange:   return "Rearrange & reverse";
         case FlipAlgorithm::pitchedUp:   return "Pitched up";
         case FlipAlgorithm::pitchedDown: return "Pitched down";
+        case FlipAlgorithm::halfSpeed:   return "Half speed";
+        case FlipAlgorithm::doubleSpeed: return "Double speed";
+        case FlipAlgorithm::shortChops:  return "Short chops (vocal-style)";
+        case FlipAlgorithm::hybrid:      return "Hybrid (drums + chops)";
     }
     return "Auto";
+}
+
+FlipVibeInfo flipVibeInfo (FlipVibe v) noexcept
+{
+    switch (v)
+    {
+        case FlipVibe::any:          return { "Any", "Different techniques, no fixed direction", MediaType::clean };
+        case FlipVibe::goldenEra:    return { "Golden Era", "Chopped and re-ordered stabs, gritty 12-bit colour", MediaType::vinyl };
+        case FlipVibe::boomBap:      return { "Boom Bap", "Punchy stabs, drum hits and loops, warm 12-bit colour", MediaType::vinyl };
+        case FlipVibe::darkTrap:     return { "Dark Trap", "Slowed, half speed and reversed chops, clean and deep", MediaType::clean };
+        case FlipVibe::neoSoul:      return { "Neo-Soul", "Chords and phrases played in key, warm tape", MediaType::reel };
+        case FlipVibe::rnb:          return { "R&B", "Smooth phrases and short chops, slightly pitched up", MediaType::reel };
+        case FlipVibe::loFi:         return { "Lo-Fi", "Slowed phrases, dark 12-bit, worn cassette", MediaType::cassette };
+        case FlipVibe::house:        return { "House", "Eighth-note slices, stutters and short chops, clean", MediaType::clean };
+        case FlipVibe::cinematic:    return { "Cinematic", "Long, slow and reversed phrases with soft fades", MediaType::reel };
+        case FlipVibe::experimental: return { "Experimental", "Micro chops, double speed, reversed slices", MediaType::cassette };
+    }
+    return { "Any", "", MediaType::clean };
 }
 
 namespace
@@ -508,6 +530,129 @@ namespace
     }
 }
 
+namespace
+{
+    // ----------------------------------------------------- short (vocal-style) chops
+    void shortChops (Ctx& c, FlipResult& out)
+    {
+        auto picked = pickSpread (phrases (c, { 0.25, 0.5 }), c.pads, 0.1);
+        std::sort (picked.begin(), picked.end(), [] (SourceRange x, SourceRange y) { return x.start < y.start; });
+        for (size_t i = 0; i < picked.size(); ++i)
+        {
+            auto pb = gate (20.0f);
+            pb.mono = true;
+            pb.pitchSemitones = pickPitch (c.rng, 0.2f + c.s.variation * 0.6f);
+            addCue (out, static_cast<int> (i), picked[i], numbered ("SHORT", static_cast<int> (i) + 1), pb, static_cast<int> (i) * 3);
+        }
+        char buf[160];
+        std::snprintf (buf, sizeof (buf), "Short chops: %d quarter- and half-beat phrases, mono (vocal-style, no vocal detection)", static_cast<int> (picked.size()));
+        out.summary = buf;
+    }
+
+    // ------------------------------------------------------------------ hybrid
+    void hybrid (Ctx& c, FlipResult& out)
+    {
+        // Kick and snare rows of a drum kit on pads 1-8, melodic phrases on pads 9-16.
+        Ctx kit = c;
+        kit.pads = 16;
+        FlipResult drums;
+        drumKit (kit, drums);
+        for (auto& cue : drums.cues)
+            if (cue.pad < 8)
+                out.cues.push_back (cue);
+
+        Ctx mel = c;
+        mel.pads = 8;
+        mel.rng = FlipRandom (c.rng.next());
+        FlipResult chops;
+        phraseChop (mel, chops, "CHOP", 0.0f, 0.0f);
+        for (auto cue : chops.cues)
+        {
+            cue.pad += 8;
+            out.cues.push_back (std::move (cue));
+        }
+        char buf[160];
+        std::snprintf (buf, sizeof (buf), "Hybrid: %d drum hits on pads 1-8, %d phrases on pads 9-16",
+                       static_cast<int> (out.cues.size() - chops.cues.size()), static_cast<int> (chops.cues.size()));
+        out.summary = buf;
+    }
+
+    /** Vibe touches on top of the technique: envelopes and reverse, as producers shape chops. */
+    void applyVibeTouch (FlipResult& out, FlipVibe vibe, FlipRandom& rng, float variation)
+    {
+        for (auto& cue : out.cues)
+        {
+            auto& pb = cue.playback;
+            switch (vibe)
+            {
+                case FlipVibe::cinematic:
+                    pb.attackMs = 25.0f;
+                    pb.releaseMs = 350.0f;
+                    if (rng.uniform() < 0.3f + 0.3f * variation)
+                        pb.reverse = true;
+                    break;
+                case FlipVibe::darkTrap:
+                    pb.releaseMs = std::max (pb.releaseMs, 80.0f);
+                    if (rng.uniform() < 0.15f + 0.25f * variation)
+                        pb.reverse = true;
+                    break;
+                case FlipVibe::neoSoul:
+                case FlipVibe::rnb:
+                    pb.attackMs = 4.0f;
+                    pb.releaseMs = std::max (pb.releaseMs, 120.0f);
+                    break;
+                case FlipVibe::loFi:
+                    pb.releaseMs = std::max (pb.releaseMs, 90.0f);
+                    break;
+                case FlipVibe::house:
+                    pb.mono = true;
+                    pb.releaseMs = std::min (pb.releaseMs, 25.0f);
+                    break;
+                case FlipVibe::experimental:
+                    if (rng.uniform() < 0.25f + 0.3f * variation)
+                        pb.reverse = true;
+                    break;
+                case FlipVibe::goldenEra:
+                case FlipVibe::boomBap:
+                    pb.releaseMs = std::min (pb.releaseMs, 40.0f);
+                    break;
+                case FlipVibe::any:
+                    break;
+            }
+            if (pb.reverse && cue.name.find ("REV") == std::string::npos)
+                cue.name += " REV";
+        }
+    }
+
+    struct Recipe
+    {
+        std::vector<FlipAlgorithm> algos;
+        std::vector<HeritageModel> machines;
+    };
+
+    Recipe recipeFor (FlipVibe v, bool drumLoop)
+    {
+        using A = FlipAlgorithm;
+        using H = HeritageModel;
+        switch (v)
+        {
+            case FlipVibe::goldenEra:    return { { A::reorder, A::stabs, drumLoop ? A::drumKit : A::melodicChop, A::pitchedUp }, { H::h1200, H::h60, H::h1200, H::h950 } };
+            case FlipVibe::boomBap:      return { { A::stabs, drumLoop ? A::drumKit : A::melodicChop, A::hybrid, A::reorder }, { H::h60, H::h950, H::h60, H::h1200 } };
+            case FlipVibe::darkTrap:     return { { A::halfSpeed, A::pitchedDown, A::keyChops, A::rearrange }, { H::off, H::h3000, H::off, H::h3000 } };
+            case FlipVibe::neoSoul:      return { { A::keyChops, A::melodicChop, A::stabs, A::pitchedDown }, { H::h60, H::off, H::h60, H::h3000 } };
+            case FlipVibe::rnb:          return { { A::melodicChop, A::keyChops, A::shortChops, A::pitchedUp }, { H::off, H::h3000, H::off, H::h60 } };
+            case FlipVibe::loFi:         return { { A::melodicChop, A::pitchedDown, A::halfSpeed, A::stabs }, { H::h950, H::h1200, H::h950, H::h60 } };
+            case FlipVibe::house:        return { { A::rearrange, A::shortChops, A::stutter, A::reorder }, { H::off, H::h3000, H::off, H::off } };
+            case FlipVibe::cinematic:    return { { A::halfSpeed, A::melodicChop, A::pitchedDown, A::keyChops }, { H::off, H::h3000, H::off, H::off } };
+            case FlipVibe::experimental: return { { A::stutter, A::doubleSpeed, A::rearrange, A::shortChops, A::hybrid }, { H::h1200, H::off, H::h950, H::h1200 } };
+            case FlipVibe::any:          break;
+        }
+        if (drumLoop)
+            return { { A::drumKit, A::rearrange, A::hybrid, A::stutter, A::reorder }, { H::off } };
+        return { { A::melodicChop, A::stabs, A::keyChops, A::pitchedUp, A::shortChops, A::pitchedDown, A::reorder }, { H::off } };
+    }
+}
+
 FlipResult generateFlip (const AudioAsset& a, const SampleAnalysis& an, const FlipSettings& settings)
 {
     FlipResult out;
@@ -551,6 +696,10 @@ FlipResult generateFlip (const AudioAsset& a, const SampleAnalysis& an, const Fl
         case FlipAlgorithm::rearrange:   rearrange (c, out); break;
         case FlipAlgorithm::pitchedUp:   phraseChop (c, out, "CHIP", 3.0f, 7.0f); break;
         case FlipAlgorithm::pitchedDown: phraseChop (c, out, "SLOW", -5.0f, -3.0f); break;
+        case FlipAlgorithm::halfSpeed:   phraseChop (c, out, "HALF", -12.0f, -12.0f); break;
+        case FlipAlgorithm::doubleSpeed: phraseChop (c, out, "DOUBLE", 12.0f, 12.0f); break;
+        case FlipAlgorithm::shortChops:  shortChops (c, out); break;
+        case FlipAlgorithm::hybrid:      hybrid (c, out); break;
         case FlipAlgorithm::melodicChop:
         case FlipAlgorithm::automatic:   phraseChop (c, out, "CHOP", 0.0f, 0.0f); break;
     }
@@ -564,7 +713,7 @@ FlipResult generateFlip (const AudioAsset& a, const SampleAnalysis& an, const Fl
     }
 
     // High variation: sometimes one vintage character for the whole flip.
-    if (s.variation > 0.5f && c.rng.uniform() < (s.variation - 0.5f) * 1.6f)
+    if (s.vibe == FlipVibe::any && s.variation > 0.5f && c.rng.uniform() < (s.variation - 0.5f) * 1.6f)
     {
         const HeritageModel models[] = { HeritageModel::h60, HeritageModel::h950, HeritageModel::h1200, HeritageModel::h3000 };
         out.character = models[c.rng.below (4)];
@@ -574,9 +723,64 @@ FlipResult generateFlip (const AudioAsset& a, const SampleAnalysis& an, const Fl
         out.summary += std::string (", ") + heritage::info (out.character).name + " character";
     }
 
+    applyVibeTouch (out, s.vibe, c.rng, s.variation);
+
+    // Preserve key: only octave shifts (Key chops already play in the key).
+    if (s.preserveKey && out.used != FlipAlgorithm::keyChops)
+        for (auto& cue : out.cues)
+        {
+            const float p = cue.playback.pitchSemitones;
+            cue.playback.pitchSemitones = std::fmod (std::abs (p), 12.0f) == 0.0f ? p : 0.0f;
+        }
+
+    out.vibe = s.vibe;
+    out.media = flipVibeInfo (s.vibe).media;
     for (auto& cue : out.cues)
         cue.colourIndex = ((cue.colourIndex % 16) + 16) % 16;
 
+    return out;
+}
+
+std::vector<FlipResult> generateConcepts (const AudioAsset& a, const SampleAnalysis& an, const FlipSettings& settings,
+                                          int count, const std::vector<const FlipResult*>& keep)
+{
+    count = std::clamp (count, 1, 8);
+    const auto recipe = recipeFor (settings.vibe, an.drumLoop);
+    FlipRandom rng (settings.seed);
+    const int n = static_cast<int> (recipe.algos.size());
+    const int rotation = rng.below (n);
+
+    std::vector<FlipResult> out;
+    for (int k = 0; k < count; ++k)
+    {
+        if (static_cast<size_t> (k) < keep.size() && keep[static_cast<size_t> (k)] != nullptr)
+        {
+            out.push_back (*keep[static_cast<size_t> (k)]);
+            continue;
+        }
+
+        auto s = settings;
+        // A technique the user picked applies to every concept; else each takes the next one of the recipe.
+        if (settings.algorithm == FlipAlgorithm::automatic)
+            s.algorithm = recipe.algos[static_cast<size_t> ((rotation + k) % n)];
+        s.seed = rng.next() | 1u;
+        auto flip = generateFlip (a, an, s);
+
+        const auto machine = recipe.machines[static_cast<size_t> ((rotation + k) % static_cast<int> (recipe.machines.size()))];
+        if (settings.vibe != FlipVibe::any)
+        {
+            // The vibe decides the machine (also "none"), replacing a random one.
+            flip.character = machine;
+            const auto dna = heritage::preset (machine);
+            for (auto& cue : flip.cues)
+                cue.playback.heritage = machine == HeritageModel::off ? HeritageDna {} : dna;
+        }
+
+        flip.title = std::string (flipVibeInfo (settings.vibe).name) + ": " + flipAlgorithmName (flip.used);
+        if (flip.character != HeritageModel::off)
+            flip.title += std::string (", ") + heritage::info (flip.character).name;
+        out.push_back (std::move (flip));
+    }
     return out;
 }
 

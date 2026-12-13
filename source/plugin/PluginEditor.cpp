@@ -435,7 +435,7 @@ void SampleXEditor::layoutContent()
             a.removeFromLeft (gap);
         }
 
-        flipArea = waveArea.withLeft (waveArea.getRight() - 270);
+        flipArea = waveArea.withLeft (waveArea.getRight() - 400).withBottom (infoRow.getBottom());
         flipPanel.setBounds (flipArea);
 
         // SmartCut, Heritage, Export and Source DNA open over the lower part of the waveform;
