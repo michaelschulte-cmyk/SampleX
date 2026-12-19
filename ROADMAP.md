@@ -73,7 +73,7 @@ Source DNA (Clean HD/Vinyl/Reel/Kassette), kompaktes Layout nach SVG, Hold. Pres
 Nulldurchgang), Pads tauschen/kopieren/Audio aufs Pad, Batch-Edit, Speed-Regler, Resample, Flip Studio (9 Vibes,
 4 Konzepte, Preview, Lock, Teil-Apply, MIDI), Note Repeat, 16 Levels.
 
-## Phase 13 – StemX ✅ erste Stufe (Spleeter 4 Stems über ONNX Runtime, austauschbar; docs/STEMS.md)
+## Phase 13 – StemX ✅ erste Stufe (Spleeter 4 Stems, Netz in SampleX gerechnet, austauschbar; docs/STEMS.md)
 - Nur nach Lizenzentscheidung (siehe LICENSING.md). Asynchron, abbrechbar, gecacht.
 
 ## Phase 14 – AAX, Signierung, Host-Validierung, Beta

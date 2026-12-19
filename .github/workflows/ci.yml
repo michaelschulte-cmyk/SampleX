@@ -85,10 +85,10 @@ jobs:
           path: stem-bundle
           key: stems-${{ matrix.os }}-${{ hashFiles('tools/stems/*') }}
 
-      - name: Build stem model bundle (Spleeter 4 stems + ONNX Runtime)
+      - name: Build stem model bundle (Spleeter 4 stems weights)
         if: runner.os != 'Windows'
         shell: bash
-        run: tools/stems/make_stem_bundle.sh ${{ runner.os == 'Linux' && 'linux-x64' || 'osx-arm64' }} stem-bundle
+        run: tools/stems/make_stem_bundle.sh stem-bundle
 
       - name: Unit and integration tests
         if: runner.os != 'Linux'

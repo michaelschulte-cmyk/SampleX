@@ -57,7 +57,7 @@ Details: docs/REALTIME_SAFETY.md.
 - JUCE 9.0.7 (neueste Version laut CHANGE_LIST.md am 2026-12-12)
 - CLAP über clap-juce-extensions (MIT), da JUCE 9.0.7 noch kein natives CLAP enthält
 - Catch2 v3 für Tests, pluginval + clap-validator + Steinberg-Validator für Formate
-- Python 3 (offline Analyse/Messwerkzeuge), optional ONNX Runtime (MIT) für lokale Inferenz
+- Python 3 (offline Analyse/Messwerkzeuge), Stem-Netz (Spleeter U-Net) nativ in source/core (keine ONNX Runtime)
 
 ## Build- und Testbefehle
 Repository: github.com/michaelschulte-cmyk/samplex (privat). Details und Validierung: BUILD.md.
@@ -130,12 +130,17 @@ mit `xvfb-run -a ctest ...`). Sanitizer-Lauf: `-DSAMPLEX_BUILD_PLUGIN=OFF -DCMAK
   Stem-Trennung (Michael wählte Spleeter 4 Stems, MIT): Modell als ONNX (gegen Referenz-Spleeter geprüft), ONNX Runtime
   1.32 zur Laufzeit geladen, austauschbar über core::stems::Separator/MaskNetwork, STEMS-Knopf, Stems als neue Quellen,
   Mac-Installer-Option (nur Apple Silicon). 97 Kern- und 36 Integrationstests grün. Siehe docs/STEMS.md.
+- 2026-12-19: Michael: „Stems klappt nicht“, Design gefällt nicht. Ursache nicht sicher (Installer-Inhalt war korrekt;
+  ONNX Runtime 1.32 braucht macOS 14 und nur arm64). Lösung: Spleeter-U-Net nativ in core (UNetMaskNetwork, Format .sxunet,
+  ONNX Runtime entfernt), gegen ONNX −53…−70 dB; Stems landen auf freien Pads; Fehler als Fenster. 99 Kern- und 36
+  Integrationstests grün, pluginval bestanden. Michaels macOS-Version/Host/Fehlertext erfragt.
 - Michael besitzt keine Vintage-Hardware und keine Konkurrenzprodukte.
 - Michael (2026-12-12): „stelle erst alles fertig, ich teste dann“ → Phasen ohne
   Zwischenfreigabe durcharbeiten, nur bei Entscheidungen/Blockern melden.
 
 ## Exakter Fortsetzungspunkt
-Michaels Test des Installers vom 2026-12-13 (mit Stems) abwarten und Feedback umsetzen. Später ggf. besseres
-Stem-Modell (lizenziertes Demucs/eigenes) hinter core::stems::Separator.
+Michael testet den neuen Installer (Stems nativ). Er bekommt 3 Designrichtungen als Entwürfe zur Auswahl;
+nach seiner Wahl das GUI umbauen. Später ggf. besseres Stem-Modell (lizenziertes Demucs/eigenes) hinter
+core::stems::Separator.
 Offen: Heritage XL/MZO-Charaktere/Hybrid, Flip-Evaluation auf echtem Material, Mute/Solo, Source DNA pro Quelle,
 Hörtests. Offene Entscheidungen: siehe ROADMAP.md, Abschnitt „Offene Entscheidungen“.

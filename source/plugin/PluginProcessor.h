@@ -212,6 +212,8 @@ public:
         float progress = 0.0f;
         juce::String message;   // last result or error
         juce::uint32 messageTime = 0;
+        bool failed = false;    // message is an error (not a cancel)
+        int serial = 0;         // changes with every new message
     };
     [[nodiscard]] StemStatus getStemStatus() const;
     [[nodiscard]] static bool isStemModelInstalled();
@@ -410,9 +412,10 @@ private:
     core::AudioAssetPtr conceptAsset;   // Flip Studio preview render
     struct StemJob;
     std::shared_ptr<StemJob> stemJob;
-    std::shared_ptr<core::stems::Separator> stemSeparator; // opened once, used by one job at a time
     juce::String stemMessage;
     juce::uint32 stemMessageTime = 0;
+    bool stemFailed = false;
+    int stemMessageSerial = 0;
     juce::Array<juce::File> lastStemFiles;
     juce::ThreadPool stemPool { juce::ThreadPoolOptions {}.withThreadName ("Stems").withNumberOfThreads (1) };
     juce::uint32 conceptEndsAt = 0;     // ms counter

@@ -83,6 +83,8 @@ public:
     void refreshControls();
 
 private:
+    void showStemProblem (const juce::String& text);
+    int shownStemSerial = 0;
     struct Content final : public juce::Component
     {
         explicit Content (SampleXEditor& e) : owner (e) {}

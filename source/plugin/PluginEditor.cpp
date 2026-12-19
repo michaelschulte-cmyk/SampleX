@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "StemEngine.h"
 #include "PluginProcessor.h"
 #include "Theme.h"
 
@@ -77,13 +78,15 @@ SampleXEditor::SampleXEditor (SampleXProcessor& p)
                                "The original stays.");
     resampleButton.onClick = [this] { resampleSelectedCue(); };
     stemsButton.setTooltip ("Splits the sample into vocals, drums, bass and other with a trained model (Spleeter 4 stems by Deezer, MIT), "
-                            "locally on this computer. The stems become new samples; the original stays. Click again to stop.");
+                            "computed by SampleX itself on this computer. The stems land on free pads and become new samples; the original stays. "
+                            "Click again to stop.");
     stemsButton.onClick = [this]
     {
         if (processor.getStemStatus().running)
             processor.cancelStemSplit();
         else if (! SampleXProcessor::isStemModelInstalled())
-            resampleStatus = "Stem model not installed. The macOS installer puts it in /Library/Application Support/MZO Beatz/SampleX/Stems.";
+            showStemProblem ("The stem model is not installed.\n\nThe SampleX installer puts it in /Library/Application Support/MZO Beatz/SampleX/Stems "
+                             "(option \"Stem separation\" during installation). Expected file: " + juce::String (StemEngine::modelFileName) + ".");
         else if (! processor.startStemSplit())
             resampleStatus = "Load a sample first (and let it finish loading).";
         content.repaint (footerArea);
@@ -948,11 +951,11 @@ void SampleXEditor::paintContent (juce::Graphics& g)
         if (stems.running)
         {
             g.setColour (theme::ledAmber);
-            text = "STEMS " + juce::String (juce::roundToInt (stems.progress * 100.0f)) + " %  (Spleeter model, running locally; click STEMS to stop)";
+            text = "STEMS " + juce::String (juce::roundToInt (stems.progress * 100.0f)) + " %  (separating on this computer; click STOP to cancel)";
         }
-        else if (stems.message.isNotEmpty() && juce::Time::getMillisecondCounter() - stems.messageTime < 10000 && mappingShown.isEmpty())
+        else if (stems.message.isNotEmpty() && juce::Time::getMillisecondCounter() - stems.messageTime < 20000 && mappingShown.isEmpty())
         {
-            g.setColour (theme::ledSage);
+            g.setColour (stems.failed ? theme::ledAmber : theme::ledSage);
             text = stems.message;
         }
         g.drawText (text, r, juce::Justification::centredLeft, true);
@@ -1222,8 +1225,14 @@ void SampleXEditor::timerCallback()
         const auto label = stems.running ? juce::String ("STOP ") + juce::String (juce::roundToInt (stems.progress * 100.0f)) + " %" : juce::String ("STEMS");
         if (stemsButton.getButtonText() != label)
             stemsButton.setButtonText (label);
-        if (stems.running || juce::Time::getMillisecondCounter() - stems.messageTime < 11000)
+        if (stems.running || juce::Time::getMillisecondCounter() - stems.messageTime < 21000)
             content.repaint (footerArea);
+        if (stems.serial != shownStemSerial)
+        {
+            shownStemSerial = stems.serial;
+            if (stems.failed)
+                showStemProblem (stems.message);
+        }
     }
     content.repaint (infoRow);
     smartCutPanel.poll();
@@ -1365,6 +1374,17 @@ void SampleXEditor::openFileChooser (bool relink)
                               else
                                   processor.loadFile (file);
                           });
+}
+
+void SampleXEditor::showStemProblem (const juce::String& text)
+{
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                      .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                      .withTitle ("Stems")
+                                      .withMessage (text)
+                                      .withButton ("OK", 1)
+                                      .withAssociatedComponent (this),
+                                  nullptr);
 }
 
 } // namespace samplex

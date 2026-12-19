@@ -32,15 +32,15 @@ component vst3       "$ARTEFACTS/VST3/SampleX.vst3"        "/Library/Audio/Plug-
 component clap       "$ARTEFACTS/CLAP/SampleX.clap"        "/Library/Audio/Plug-Ins/CLAP"       com.mzobeatz.samplex.clap
 component standalone "$ARTEFACTS/Standalone/SampleX.app"   "/Applications"                      com.mzobeatz.samplex.app
 
-# Optional: stem separation model + ONNX Runtime, shared by all formats (not a bundle).
+# Optional: stem separation weights, shared by all formats (not a bundle).
 STEM_LINE="" STEM_CHOICE="" STEM_REF=""
-if [ -n "$STEMS" ] && [ -f "$STEMS/spleeter-4stems.onnx" ]; then
+if [ -n "$STEMS" ] && [ -f "$STEMS/spleeter-4stems.sxunet" ]; then
     mkdir -p "$WORK/root-stems/MZO Beatz/SampleX/Stems"
     cp "$STEMS"/* "$WORK/root-stems/MZO Beatz/SampleX/Stems/"
     pkgbuild --root "$WORK/root-stems" --identifier com.mzobeatz.samplex.stems --version "$VERSION" \
              --install-location "/Library/Application Support" "$WORK/stems.pkg"
     STEM_LINE='<line choice="stems"/>'
-    STEM_CHOICE='<choice id="stems" title="Stem separation (Spleeter model, about 110 MB, Apple Silicon)"><pkg-ref id="com.mzobeatz.samplex.stems"/></choice>'
+    STEM_CHOICE='<choice id="stems" title="Stem separation (Spleeter model, about 80 MB)"><pkg-ref id="com.mzobeatz.samplex.stems"/></choice>'
     STEM_REF="<pkg-ref id=\"com.mzobeatz.samplex.stems\" version=\"${VERSION}\">stems.pkg</pkg-ref>"
 fi
 

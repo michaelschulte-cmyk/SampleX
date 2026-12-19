@@ -21,8 +21,8 @@ kommerziellen Release alle Punkte mit „PRÜFEN“ juristisch bestätigen lasse
 | Demucs (Code) | MIT | gratis | ✅ Code |
 | Demucs/HT-Demucs-Gewichte | Unklar, laut Autor nur für Forschung | – | ❌ nicht ausliefern, PRÜFEN |
 | BS-RoFormer/MDX23C-Gewichte | Trainiert auf MUSDB18 (nicht kommerziell) | – | ❌ nicht ausliefern, PRÜFEN |
-| ONNX Runtime 1.32.0 | MIT | gratis | ✅ eingesetzt (zur Laufzeit geladen, Header in third_party/onnxruntime) |
-| Spleeter 4 Stems (Deezer), Code und vortrainierte Gewichte | MIT | gratis | ✅ eingesetzt als ONNX (docs/STEMS.md) |
+| ONNX Runtime 1.32.0 | MIT | gratis | nur Prüfwerkzeug (tools/stems), seit 2026-12-19 nicht mehr ausgeliefert |
+| Spleeter 4 Stems (Deezer), Code und vortrainierte Gewichte | MIT | gratis | ✅ eingesetzt, Gewichte im eigenen Format, Netz in SampleX gerechnet (docs/STEMS.md) |
 | Catch2 | BSL-1.0 | gratis | ✅ |
 | Schriften | Barlow Semi Condensed + IBM Plex Mono, SIL OFL 1.1 | gratis | ✅ eingebettet (Phase 7), Lizenztexte in resources/fonts/, unverändert (Reserved Font Name „Plex“ nicht berührt) |
 

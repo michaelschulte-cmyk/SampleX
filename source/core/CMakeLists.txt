@@ -10,7 +10,8 @@ add_library(samplex_core STATIC
     src/Flip.cpp
     src/ExportPrep.cpp
     src/SourceDna.cpp
-    src/StemSplit.cpp)
+    src/StemSplit.cpp
+    src/StemUNet.cpp)
 
 add_library(samplex::core ALIAS samplex_core)
 

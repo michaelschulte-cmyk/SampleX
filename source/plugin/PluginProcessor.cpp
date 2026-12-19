@@ -1219,7 +1219,7 @@ struct SampleXProcessor::StemJob
     std::atomic<bool> cancel { false }, done { false };
     juce::Array<juce::File> files;   // written by the job, read after done
     juce::String error;
-    std::shared_ptr<core::stems::Separator> separator; // opened by the job if needed
+    std::unique_ptr<core::stems::Separator> separator; // opened by the job, freed with it (about 160 MB)
 };
 
 bool SampleXProcessor::isStemModelInstalled()
@@ -1234,7 +1234,6 @@ bool SampleXProcessor::startStemSplit()
         return false;
 
     auto job = std::make_shared<StemJob>();
-    job->separator = stemSeparator;
     const auto asset = slot->asset; // the original (before Source DNA): stems are new raw sources
     const auto base = juce::File (slot->ref.path).getFileNameWithoutExtension();
     stemJob = job;
@@ -1243,7 +1242,6 @@ bool SampleXProcessor::startStemSplit()
 
     stemPool.addJob ([job, asset, base]
     {
-        if (job->separator == nullptr)
         {
             juce::String error;
             job->separator = StemEngine::open (StemEngine::findInstall(), error);
@@ -1290,6 +1288,7 @@ bool SampleXProcessor::startStemSplit()
             writer.reset();
             job->files.add (file);
         }
+        job->separator.reset();
         job->progress = 1.0f;
         job->done = true;
     });
@@ -1309,6 +1308,8 @@ SampleXProcessor::StemStatus SampleXProcessor::getStemStatus() const
     s.progress = stemJob != nullptr ? stemJob->progress.load() : 0.0f;
     s.message = stemMessage;
     s.messageTime = stemMessageTime;
+    s.failed = stemFailed;
+    s.serial = stemMessageSerial;
     return s;
 }
 
@@ -1724,19 +1725,40 @@ void SampleXProcessor::pollBackgroundWork()
     if (stemJob != nullptr && stemJob->done.load())
     {
         const auto job = std::exchange (stemJob, nullptr);
-        if (job->separator != nullptr)
-            stemSeparator = job->separator;
         lastStemFiles = job->files;
+        stemFailed = false;
         if (job->error.isEmpty() && ! job->files.isEmpty())
         {
-            const auto original = activeSource;
+            // New sources (the original stays active), each mapped whole onto a free pad.
+            std::vector<int> used;
+            for (const auto& c : cues.cues())
+                used.push_back (c.playback.midiNote);
+            juce::StringArray pads;
+            int note = 36;
             for (const auto& f : job->files)
-                loadFile (f);
-            setActiveSource (original);
-            stemMessage = juce::String (job->files.size()) + " stems added as sources (vocals, drums, bass, other). Files in Stems folder.";
+            {
+                const auto id = sources.addSource (f);
+                if (! id.isValid())
+                    continue;
+                while (note < 100 && std::find (used.begin(), used.end(), note) != used.end())
+                    ++note;
+                if (note < 100)
+                {
+                    pendingPadLoads.emplace_back (id, note);
+                    used.push_back (note);
+                    pads.add (juce::String::charToString (static_cast<juce::juce_wchar> ('A' + (note - 36) / 16)) + juce::String ((note - 36) % 16 + 1));
+                }
+            }
+            refreshStateCache();
+            stemMessage = juce::String (job->files.size()) + " stems ready" + (pads.isEmpty() ? juce::String() : " on pads " + pads.joinIntoString (", "))
+                        + " (vocals, drums, bass, other). Also new samples in the source list and WAVs in the Stems folder.";
         }
         else
+        {
             stemMessage = job->error.isNotEmpty() ? job->error : juce::String ("Stems cancelled");
+            stemFailed = job->error.isNotEmpty() && ! job->error.startsWith ("Stems cancelled");
+        }
+        ++stemMessageSerial;
         stemMessageTime = juce::Time::getMillisecondCounter();
         ++revision;
     }

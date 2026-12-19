@@ -36,6 +36,8 @@ Die vier Dateien oben löschen: `SampleX.component`, `SampleX.vst3`, `SampleX.cl
 Die Einstellungen liegen unter `~/Library/Application Support/MZO Beatz/SampleX`.
 
 ## Stem-Trennung
-Die Installer-Option „Stem separation“ legt das Spleeter-Modell (Deezer, MIT) und ONNX Runtime (Microsoft, MIT)
-nach `/Library/Application Support/MZO Beatz/SampleX/Stems` (etwa 110 MB). Sie läuft nur auf Apple Silicon.
-In SampleX: Sample laden, dann STEMS klicken. Die vier Stems erscheinen als neue Samples, das Original bleibt.
+Die Installer-Option „Stem separation“ legt das Spleeter-Modell (Deezer, MIT) nach
+`/Library/Application Support/MZO Beatz/SampleX/Stems` (etwa 80 MB). SampleX rechnet es selbst, auf jedem Mac.
+In SampleX: Sample laden, dann STEMS klicken. Die vier Stems landen auf freien Pads und erscheinen als neue
+Samples, das Original bleibt. Dateien einer älteren Version (`spleeter-4stems.onnx`, `libonnxruntime.dylib`)
+im selben Ordner werden nicht mehr gebraucht und dürfen gelöscht werden.

@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <map>
+#include <set>
 #include <thread>
 
 using namespace samplex;
@@ -1882,6 +1883,27 @@ TEST_CASE ("Stems: the installed model splits a sample into four new sources, th
     REQUIRE (p.getLastStemFiles().size() == 4);
     CHECK (p.getSources().slots().size() == sourcesBefore + 4);
     CHECK (p.getActiveSourceId() == original);
+    CHECK_FALSE (p.getStemStatus().failed);
+
+    // Each stem lands whole on a free pad.
+    const auto cuesBefore = p.getCues().size();
+    for (int i = 0; i < 500 && p.getCues().size() < cuesBefore + 4; ++i)
+    {
+        juce::Thread::sleep (10);
+        p.pollBackgroundWork();
+    }
+    REQUIRE (p.getCues().size() == cuesBefore + 4);
+    std::vector<int> notes;
+    for (const auto& c : p.getCues().cues())
+        if (c.source != original)
+        {
+            notes.push_back (c.playback.midiNote);
+            CHECK (c.range.start == 0);
+        }
+    CHECK (notes.size() == 4);
+    CHECK (std::count_if (notes.begin(), notes.end(), [] (int n) { return n >= 36; }) == 4);
+    CHECK (std::set<int> (notes.begin(), notes.end()).size() == 4);
+    CHECK (p.getStemStatus().message.contains ("on pads"));
 
     // The stems add up to the mix below 16.5 kHz (Spleeter mutes above), and a drum loop lands in "drums".
     juce::AudioFormatManager fm;
